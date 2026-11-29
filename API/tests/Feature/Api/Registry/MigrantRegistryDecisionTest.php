@@ -8,6 +8,7 @@ use App\Models\MigrantRegistryEntry;
 use App\Models\User;
 use App\Services\Registry\MigrantRegistryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
@@ -141,10 +142,10 @@ class MigrantRegistryDecisionTest extends TestCase
         $this->assertDatabaseCount('migrant_registry_status_history', 0);
     }
 
-    public function test_non_coordinator_can_start_an_edit_request_for_an_approved_registration(): void
+    public function test_coordinator_can_start_an_edit_request_for_an_approved_registration(): void
     {
         $creator = User::factory()->create(['role' => UserRole::Volunteer->value]);
-        $requester = User::factory()->create(['role' => UserRole::NonCoordinator->value]);
+        $requester = User::factory()->create(['role' => UserRole::Coordinator->value]);
         $entry = MigrantRegistryEntry::query()->create([
             'created_by' => $creator->id,
             'created_by_role' => UserRole::Volunteer->value,
@@ -159,7 +160,7 @@ class MigrantRegistryDecisionTest extends TestCase
             ['fullName' => 'Proposed name'],
         );
 
-        $this->assertSame(MigrantRegistryService::STATUS_PENDING_REVIEW, $updated->current_status);
+        $this->assertSame(MigrantRegistryService::STATUS_PENDING_APPROVAL, $updated->current_status);
         $this->assertSame(MigrantRegistryService::ACTION_UPDATE, $updated->pending_action);
         $this->assertSame($requester->id, $updated->pending_requested_by);
         $this->assertSame('Original name', $updated->payload_json['fullName']);
@@ -167,8 +168,30 @@ class MigrantRegistryDecisionTest extends TestCase
         $this->assertDatabaseHas('migrant_registry_status_history', [
             'registry_entry_id' => $entry->id,
             'from_status' => MigrantRegistryService::STATUS_APPROVED,
-            'to_status' => MigrantRegistryService::STATUS_PENDING_REVIEW,
+            'to_status' => MigrantRegistryService::STATUS_PENDING_APPROVAL,
         ]);
+    }
+
+    public function test_non_coordinator_cannot_start_an_edit_request_for_an_approved_registration(): void
+    {
+        $requester = User::factory()->create(['role' => UserRole::NonCoordinator->value]);
+        $entry = MigrantRegistryEntry::query()->create([
+            'created_by' => $requester->id,
+            'created_by_role' => UserRole::NonCoordinator->value,
+            'current_status' => MigrantRegistryService::STATUS_APPROVED,
+            'current_assignee_role' => null,
+            'payload_json' => ['fullName' => 'Original name'],
+        ]);
+
+        try {
+            $this->service()->requestUpdate($requester, $entry, ['fullName' => 'Proposed name']);
+            $this->fail('A non-coordinator must not be able to request corrections.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
+
+        $this->assertSame(MigrantRegistryService::STATUS_APPROVED, $entry->fresh()->current_status);
+        $this->assertNull($entry->fresh()->pending_payload_json);
     }
 
     public function test_volunteer_cannot_start_an_edit_request_for_an_approved_registration(): void

@@ -71,7 +71,7 @@ class MigrantRegistryDocumentApiTest extends TestCase
     {
         Storage::fake('local');
         $creator = User::factory()->create(['role' => UserRole::Volunteer->value]);
-        $actor = User::factory()->create(['role' => UserRole::NonCoordinator->value]);
+        $actor = User::factory()->create(['role' => UserRole::Coordinator->value]);
         $entry = MigrantRegistryEntry::query()->create([
             'created_by' => $creator->id,
             'created_by_role' => $creator->role?->value,
@@ -90,7 +90,7 @@ class MigrantRegistryDocumentApiTest extends TestCase
         ], ['Accept' => 'application/json'])->assertOk();
 
         $entry->refresh();
-        $this->assertSame(MigrantRegistryService::STATUS_PENDING_REVIEW, $entry->current_status);
+        $this->assertSame(MigrantRegistryService::STATUS_PENDING_APPROVAL, $entry->current_status);
         $this->assertSame(MigrantRegistryService::ACTION_UPDATE, $entry->pending_action);
         $this->assertSame('Updated with supporting document', $entry->pending_payload_json['notes']);
         $this->assertDatabaseHas('migrant_registry_documents', [

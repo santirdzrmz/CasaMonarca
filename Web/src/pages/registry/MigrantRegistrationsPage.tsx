@@ -502,8 +502,16 @@ export function MigrantRegistrationsPage({ onNavigate, onSessionExpired, user }:
                 </div>
               </div>
 
+              {/* Corrections and shelter exits are both coordinator/admin actions. */}
               {canManageExits && entry.current_status === 'approved' ? (
                 <div className="registry-browser__actions">
+                  <button
+                    className="session-action session-action--quiet session-action--inline"
+                    onClick={() => onNavigate?.(`${APP_MIGRANT_REGISTRY_PATH}?mode=edit&entryId=${entry.id}`)}
+                    type="button"
+                  >
+                    <AppIcon name="document" />
+                    {t("Request edit ", "Solicitar edición ")}</button>
                   <button
                     className="session-action session-action--quiet session-action--inline"
                     onClick={() => setExitDialog({ entry, mode: entry.exited_at ? 'undo' : 'record' })}
@@ -522,18 +530,6 @@ export function MigrantRegistrationsPage({ onNavigate, onSessionExpired, user }:
                   </small>
                   {entry.exit_reason}
                 </p>
-              ) : null}
-
-              {user.role === 'non_coordinator' && entry.current_status === 'approved' ? (
-                <div className="registry-browser__actions">
-                  <button
-                    className="session-action session-action--quiet session-action--inline"
-                    onClick={() => onNavigate?.(`${APP_MIGRANT_REGISTRY_PATH}?mode=edit&entryId=${entry.id}`)}
-                    type="button"
-                  >
-                    <AppIcon name="document" />
-                    {t("Request edit ", "Solicitar edición ")}</button>
-                </div>
               ) : null}
 
               <div className="registry-browser__context">

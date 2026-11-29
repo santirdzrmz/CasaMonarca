@@ -74,7 +74,7 @@ class MigrantArcoWorkflowTest extends TestCase
         $this->assertStringContainsString($document->sha256, $html);
     }
 
-    public function test_cancellation_requires_admin_and_purges_personal_payloads(): void
+    public function test_cancellation_requires_admin_and_anonymizes_the_record(): void
     {
         Storage::fake('local');
         [$operator, $coordinator, $entry] = $this->actorsAndEntry();
@@ -92,6 +92,7 @@ class MigrantArcoWorkflowTest extends TestCase
             'uploaded_by' => $operator->id,
             'uploaded_by_role' => $operator->role?->value,
         ]);
+        $entry->forceFill(['exited_at' => '2026-03-17', 'exit_reason' => 'Siguió su camino con su familia', 'exited_by' => $coordinator->id])->save();
         $arco = $this->service()->create($operator, $entry, 'cancellation', 'Cancel the record', null, $this->signature());
         $pendingAdmin = $this->service()->coordinatorDecision($coordinator, $arco, 'approve', null, $this->signature());
 
@@ -99,8 +100,15 @@ class MigrantArcoWorkflowTest extends TestCase
         $resolved = $this->service()->adminDecision($admin, $pendingAdmin, 'approve', 'Authorized cancellation', $this->signature());
 
         $this->assertSame(MigrantArcoService::STATUS_COMPLETED, $resolved->status);
-        $this->assertSame([], MigrantRegistryEntry::withTrashed()->findOrFail($entry->id)->payload_json);
-        $this->assertSoftDeleted('migrant_registry_entries', ['id' => $entry->id]);
+        $anonymized = MigrantRegistryEntry::withTrashed()->findOrFail($entry->id);
+        $this->assertSame('anonymized_by_admin_arco', $anonymized->current_status);
+        $this->assertTrue($anonymized->payload_json['anonymized']);
+        $this->assertSame('', $anonymized->payload_json['fullName']);
+        $this->assertSame('', $anonymized->payload_json['departmentState']);
+        $this->assertNull($anonymized->pending_payload_json);
+        // The exit keeps only its month (like the attention date); the free-text reason is erased.
+        $this->assertSame('2026-03-01', $anonymized->exited_at?->format('Y-m-d'));
+        $this->assertNull($anonymized->getAttributes()['exit_reason']);
         $this->assertSoftDeleted('migrant_registry_documents', ['id' => $document->id]);
         Storage::disk('local')->assertMissing($documentPath);
         $this->assertDatabaseHas('audit_events', ['event_type' => AuditEventType::MigrantArcoCancellationExecuted->value]);
