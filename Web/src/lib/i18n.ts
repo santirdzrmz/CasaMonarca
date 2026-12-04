@@ -52,6 +52,7 @@ export const setAppLocale = (locale: AppLocale) => {
   listeners.forEach((listener) => listener())
 }
 
+/** Returns the English or Spanish value for the current locale. Imported across the app as `t("en", "es")`. */
 export const translate = <T>(english: T, spanish: T): T =>
   currentLocale === 'en' ? english : spanish
 

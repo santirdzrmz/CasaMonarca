@@ -1,0 +1,46 @@
+===============================================================================
+ TODO - PENDIENTES
+ Sistema de registro y estadísticas de usuarios en Casa Monarca (v1.0.0)
+===============================================================================
+
+Prioridad alta (antes de producción)
+-------------------------------------------------------------------------------
+[ ] Ceremonia de llaves: ejecutar registry:keys-init en la computadora del
+    administrador con dos YubiKeys y guardar un respaldo fuera de línea.
+[ ] Activar el cifrado por etapas (API/docs/operations/registry-user-keys.md):
+    migrate -> keys-enroll/keys-grant por coordinador -> ENABLED=true con
+    WRITE_PLAINTEXT=true -> encrypt-backfill --private-dir -> probar la
+    restauración de un respaldo -> encrypt-backfill --purge-plaintext.
+[ ] Aplicar el middleware requireDepartment a las rutas /registry/keys/* y
+    /registry/access/*.
+[ ] Ejecutar composer update para las 7 alertas de Symfony (http-foundation,
+    http-kernel, mime, routing; corregidas en 7.4.23) y repetir las pruebas.
+[ ] Confirmar con HostGator el cifrado de discos, instantáneas y respaldos.
+[ ] Despliegue productivo en HostGator (APP_DEBUG=false, HTTPS, TRUSTED_HOSTS,
+    TEMPORARY_DEV_ADMIN_INVITES=false).
+
+Prioridad media (siguiente versión)
+-------------------------------------------------------------------------------
+[ ] Cifrar con el modelo de llaves los documentos adjuntos, el PDF del
+    registro, los expedientes ARCO y las exportaciones.
+[ ] Pantallas de desbloqueo de llaves en el resto de páginas del registro.
+[ ] Flujo reforzado para crear y recuperar cuentas de administrador.
+[ ] Confirmar con el equipo de Casa Monarca la asignación servicio -> área
+    (SERVICE_AREAS en MigrantRegistryStatisticsService): "Canalización a Centro
+    de Salud", "Búsqueda de vivienda" y "RFC, CURP o NSS".
+[ ] Medir tiempos de captura y revisión durante el piloto.
+
+Prioridad baja / mejoras
+-------------------------------------------------------------------------------
+[ ] Descifrar en el navegador para que el servidor no tenga llaves en memoria
+    durante la sesión.
+[ ] Evaluar AWS KMS como proveedor de KekProvider cuando exista la cuenta.
+[ ] Certificados X.509 o autoridad certificadora si la organización crece a
+    varias sedes.
+[ ] Estabilizar las pruebas intermitentes:
+    RegistrySyntheticDataTest::test_the_same_seed_produces_the_same_data_set
+    AuditEventApiTest::test_admin_can_search_audit_events_by_metadata_and_resource_ids
+[ ] Corregir el README.md (dice MySQL 8.0; se usa 5.7.44) y sus instrucciones
+    de clonado.
+[ ] Actualizar registry-poc-demo.md: hace migrate:fresh y menciona un parche
+    que no está en el repositorio.

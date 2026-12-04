@@ -1,0 +1,74 @@
+% Diagramas compartidos (TikZ). Cada macro dibuja una figura sin \begin{figure}.
+
+% --- Arquitectura general -------------------------------------------------
+\newcommand{\DiagramaArquitectura}{%
+\begin{tikzpicture}[node distance=7mm and 9mm]
+  \node[cajaG, minimum width=34mm] (nav) {\textbf{Navegador}\\React 19 + TypeScript\\(SPA, Vite)};
+  \node[cajaN, below=6mm of nav, minimum width=34mm] (yk) {\textbf{YubiKey / app TOTP}\\WebAuthn y códigos\\de 6 dígitos};
+  \node[caja, right=26mm of nav, minimum width=44mm] (api) {\textbf{API Laravel 13 (PHP 8.3)}\\Rutas + middleware de rol,\\departamento e inscripción};
+  \node[caja, below=4mm of api, minimum width=44mm] (svc) {\textbf{Servicios}\\Registro, ARCO, documentos,\\estadísticas, cifrado, auditoría};
+  \node[cajaG, right=12mm of api, minimum width=30mm] (db) {\textbf{MySQL 5.7}\\registros cifrados,\\bitácora, llaves públicas};
+  \node[cajaG, below=4mm of db, minimum width=30mm] (fs) {\textbf{Disco privado}\\documentos subidos\\(fuera de la raíz web)};
+  \node[cajaG, below=4mm of fs, minimum width=30mm] (cache) {\textbf{Caché}\\llaves de sesión\\cifradas con APP\_KEY};
+  \node[cajaN, below=8mm of yk, minimum width=34mm] (adm) {\textbf{Computadora del}\\\textbf{administrador}\\llaves privadas de\\dominio (.age) + YubiKey};
+  \begin{scope}[on background layer]
+    \node[draw=azulTec, dashed, rounded corners, fit=(api)(svc)(db)(fs)(cache), inner sep=4mm, label={[font=\scriptsize\color{azulTec}]above:Servidor compartido HostGator (cPanel, Apache)}] {};
+  \end{scope}
+  \draw[flecha] (nav) -- node[etiqueta, above=1.5mm]{HTTPS / JSON\\cookie de sesión} (api);
+  \draw[flecha] (yk) -- (nav);
+  \draw[flecha] (api) -- (svc);
+  \draw[flecha] (svc.east) -- (db.west);
+  \draw[flecha] (svc.east) -- (fs.west);
+  \draw[flecha] (svc.south east) -- (cache.west);
+  \draw[flecha, dashed] (adm.east) -| node[etiqueta, pos=0.3, below=1mm]{comandos artisan: entregas de llaves selladas} (svc.south);
+\end{tikzpicture}}
+
+% --- Cifrado de sobre (envelope) --------------------------------------------
+\newcommand{\DiagramaSobre}{%
+\begin{tikzpicture}[node distance=6mm and 8mm]
+  \node[cajaG, minimum width=30mm] (p) {Respuestas del\\cuestionario (JSON)};
+  \node[cajaN, below=of p, minimum width=30mm] (dek) {DEK aleatoria\\256 bits por guardado};
+  \node[caja, right=14mm of p, minimum width=34mm] (gcm) {AES-256-GCM\\nonce 96 bits, tag 128 bits};
+  \node[caja, right=14mm of dek, minimum width=34mm] (seal) {crypto\_box\_seal\\X25519 efímero +\\XSalsa20-Poly1305};
+  \node[cajaG, above=6mm of gcm, minimum width=34mm] (aad) {AAD = casamonarca|env|\\tabla|id|propósito|v1};
+  \node[cajaG, below=6mm of seal, minimum width=34mm] (pk) {Llave pública de dominio\\pk:cand-N o pk:proc-N};
+  \node[cajaG, right=14mm of gcm, minimum width=36mm, minimum height=24mm] (env) {\textbf{Sobre guardado}\\columna \texttt{payload\_json\_enc}\\[2pt]\ttfamily\footnotesize\{v, alg, kek,\\ wk, ct\}};
+  \draw[flecha] (p) -- (gcm);
+  \draw[flecha] (dek) -- (gcm);
+  \draw[flecha] (dek) -- (seal);
+  \draw[flecha] (aad) -- (gcm);
+  \draw[flecha] (pk) -- (seal);
+  \draw[flecha] (gcm) -- node[etiqueta, above]{ct} (env);
+  \draw[flecha] (seal.east) -| node[etiqueta, pos=0.3, below]{wk = DEK + SHA-256(AAD)} (env.south);
+\end{tikzpicture}}
+
+% --- Distribución de llaves por rol -----------------------------------------
+\newcommand{\DiagramaLlaves}{%
+\begin{tikzpicture}
+  \node[cajaN, minimum width=40mm] (adm) at (0,0) {\textbf{Administrador}\\llaves privadas de dominio\\(.age, abiertas con YubiKey)};
+  \node[caja, minimum width=42mm] (coord) at (7.6,0) {\textbf{Coordinador / admin}\\archivo de llave personal\\X25519 + Ed25519 (Argon2id)};
+  \node[cajaG, minimum width=38mm] (op) at (15.2,0) {\textbf{Operador}\\llave de sesión Ks\\(solo dura la sesión)};
+  \node[cajaG, minimum width=40mm] (vol) at (0,-3.2) {\textbf{Voluntario}\\sin llaves:\\captura registros};
+  \node[cajaG, minimum width=42mm] (srv) at (7.6,-3.2) {\textbf{Servidor}\\solo llaves públicas:\\cifra pero no puede leer};
+  \draw[flecha] (adm) -- node[etiqueta, above=3mm]{keys-grant: entrega\\sellada a su X25519} (coord);
+  \draw[flecha] (coord) -- node[etiqueta, above=3mm]{acceso temporal a 1 registro:\\DEK sellada a Ks, firma Ed25519,\\tras confirmar la huella por voz} (op);
+  \draw[flecha] (vol) -- node[etiqueta, above=1mm]{guarda} (srv);
+  \draw[flecha, dashed] (coord) -- node[etiqueta, right=1mm]{desbloqueo por sesión\\(archivo + contraseña)} (srv);
+\end{tikzpicture}}
+
+% --- Flujo de estados del registro -------------------------------------------
+\newcommand{\DiagramaFlujo}{%
+\begin{tikzpicture}[node distance=12mm and 20mm]
+  \node[cajaG] (b) {Borrador};
+  \node[caja, right=of b] (r) {Pendiente de\\revisión};
+  \node[caja, right=of r] (a) {Pendiente de\\aprobación};
+  \node[cajaN, right=of a] (ok) {Aprobado\\(dominio proc)};
+  \node[cajaG, below=14mm of r] (c) {Correcciones\\solicitadas};
+  \node[cajaG, below=14mm of a] (x) {Rechazado};
+  \draw[flecha] (b) -- node[etiqueta, above=1mm]{enviar} (r);
+  \draw[flecha] (r) -- node[etiqueta, above=1mm]{revisión\\con llave} (a);
+  \draw[flecha] (a) -- node[etiqueta, above=1mm]{aprobación\\con llave} (ok);
+  \draw[flecha] (r) -- node[etiqueta, right=1mm]{solicitar\\correcciones} (c);
+  \draw[flecha] (c.west) -| node[etiqueta, pos=0.25, below=1mm]{corregir y reenviar} (b.south);
+  \draw[flecha] (a) -- node[etiqueta, right=1mm]{rechazar} (x);
+\end{tikzpicture}}

@@ -1,0 +1,16 @@
+# Archivos intermedios de LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.lol
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+*.xdv
+
+# Copias intermedias; los PDF finales están en pdf/
+/*/*.pdf
+!/pdf/*.pdf

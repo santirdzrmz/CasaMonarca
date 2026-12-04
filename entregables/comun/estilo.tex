@@ -1,0 +1,87 @@
+% ---------------------------------------------------------------------------
+% Estilo común de los entregables (compilar con XeLaTeX).
+% Formato pedido: clase report, Arial 10 pt, carta, márgenes 20 mm (sup/inf)
+% y 25 mm (izq/der), espacio de 5 pt entre párrafos.
+% ---------------------------------------------------------------------------
+\usepackage{fontspec}
+\setmainfont{Arial}
+\setsansfont{Arial}
+\setmonofont{Consolas}[Scale=0.92]
+\usepackage[spanish,es-tabla,es-nodecimaldot,es-noshorthands]{babel}
+\usepackage[letterpaper,top=20mm,bottom=20mm,left=25mm,right=25mm,headsep=6mm,footskip=10mm]{geometry}
+\setlength{\parskip}{5pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2.5em}
+\tolerance=2000
+
+\usepackage{graphicx,xcolor,booktabs,longtable,tabularx,array,multirow,colortbl,float,enumitem,lastpage}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc,backgrounds}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{tocloft}
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=azulTec,urlcolor=azulTec,citecolor=azulTec}
+
+\definecolor{azulTec}{HTML}{0B57A4}
+\definecolor{grisClaro}{HTML}{F2F4F7}
+\definecolor{grisTexto}{HTML}{4A5568}
+\definecolor{naranja}{HTML}{E8892B}
+\definecolor{verde}{HTML}{2F855A}
+
+% Leyendas: "Fig. 1." y "Tabla 1:", como en la guía del reporte técnico
+\captionsetup[figure]{name=Fig.,labelsep=period}
+\captionsetup[table]{name=Tabla,labelsep=colon}
+\renewcommand{\lstlistingname}{Código}
+\renewcommand{\lstlistlistingname}{Índice de código}
+\newcommand{\propia}{(elaboración propia)}
+\counterwithout{figure}{chapter}
+\counterwithout{table}{chapter}
+\AtBeginDocument{\counterwithout{lstlisting}{chapter}}
+
+% Títulos compactos (la clase report usa capítulos muy grandes por defecto)
+\titleformat{\chapter}[hang]{\Large\bfseries\color{azulTec}}{\thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{0pt}{10pt}
+\titleformat{\section}{\large\bfseries\color{azulTec}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries\itshape}{\thesubsubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+
+\setlist{itemsep=1pt,topsep=2pt,parsep=1pt}
+\renewcommand{\arraystretch}{1.25}
+
+% Encabezado y pie
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{grisTexto}\Proyecto}
+\fancyhead[R]{\footnotesize\color{grisTexto}\TipoDocumento}
+\fancyfoot[C]{\footnotesize\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\footnotesize\thepage}\renewcommand{\headrulewidth}{0pt}}
+
+% Código fuente
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{grisClaro},
+  frame=single, rulecolor=\color{gray!40},
+  breaklines=true, breakatwhitespace=false, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, captionpos=b, aboveskip=6pt, belowskip=4pt,
+  keywordstyle=\color{azulTec}\bfseries, commentstyle=\color{verde}\itshape, stringstyle=\color{naranja!80!black},
+  literate={á}{{\'a}}1 {é}{{\'e}}1 {í}{{\'i}}1 {ó}{{\'o}}1 {ú}{{\'u}}1 {ñ}{{\~n}}1 {Á}{{\'A}}1 {É}{{\'E}}1 {Ó}{{\'O}}1 {¿}{{?`}}1 {→}{{$\to$}}1
+}
+\lstdefinelanguage{PHP2}[]{PHP}{morekeywords={fn,match,readonly,enum}}
+
+% Recuadro de nota
+\newcommand{\nota}[1]{\par\noindent\colorbox{grisClaro}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small #1}}\par}
+
+% Estilos TikZ para diagramas
+\tikzset{
+  caja/.style={draw=azulTec, fill=azulTec!8, rounded corners=3pt, align=center, font=\small, inner sep=5pt, minimum height=9mm},
+  cajaG/.style={draw=gray!60, fill=grisClaro, rounded corners=3pt, align=center, font=\small, inner sep=5pt, minimum height=9mm},
+  cajaN/.style={draw=naranja, fill=naranja!12, rounded corners=3pt, align=center, font=\small, inner sep=5pt, minimum height=9mm},
+  flecha/.style={-{Stealth[length=2.2mm]}, thick, draw=grisTexto},
+  etiqueta/.style={font=\scriptsize, fill=white, inner sep=1.5pt, align=center},
+}

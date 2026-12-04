@@ -1,0 +1,458 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Documentación del SDK}
+\input{../comun/datos}
+\input{../comun/estilo}
+\input{../comun/diagramas}
+\lstdefinelanguage{TS}{
+  morekeywords={import,export,from,const,let,async,await,function,return,type,new,try,catch,throw,if,else,interface,extends,class,readonly},
+  sensitive=true, morecomment=[l]{//}, morecomment=[s]{/*}{*/}, morestring=[b]', morestring=[b]", morestring=[b]`}
+\newcommand{\firma}[1]{\par\noindent\colorbox{grisClaro}{\parbox{\dimexpr\linewidth-2\fboxsep}{\ttfamily\small #1}}\par}
+
+\begin{document}
+\input{../comun/portada}
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% ===========================================================================
+\chapter{Introducción}
+
+Este documento describe las \emph{interfaces programables} del sistema de registro de Casa Monarca: las clases PHP
+que otros módulos de la API pueden reutilizar, la API REST que consume la interfaz web, las funciones TypeScript del
+cliente y los comandos de consola. Cada interfaz incluye su firma, su comportamiento, los errores que produce y un
+ejemplo de uso. El manual de desarrollo cubre la instalación y la arquitectura; aquí nos centramos en \emph{cómo usar}
+cada pieza desde código.
+
+\section{Organización del SDK}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{42mm} >{\raggedright\arraybackslash}p{50mm} X}
+\toprule
+\textbf{Capa} & \textbf{Ubicación} & \textbf{Para qué sirve}\\\midrule
+Cifrado de datos & \texttt{API/app/Services/Security/\allowbreak Encryption} & Sobres AES-256-GCM, envoltura con llaves públicas, archivos de llave y accesos firmados.\\
+Persistencia cifrada & \texttt{API/app/Models/Casts}, \texttt{Models/Concerns} & Cifrado transparente de columnas JSON en modelos Eloquent.\\
+Auditoría & \texttt{API/app/Services/Audit} & Bitácora de solo anexar.\\
+API REST & \texttt{API/routes/api.php} & Contrato HTTP/JSON entre la interfaz y el servidor.\\
+Cliente web & \texttt{Web/src/lib} & Funciones tipadas que llaman a la API.\\
+Consola & \texttt{API/app/Console/Commands} & Custodia de llaves, migración y datos sintéticos.\\
+\bottomrule
+\end{tabularx}
+\caption{Capas del SDK \propia.}
+\end{table}
+
+\section{Convenciones}
+\begin{itemize}
+\item Los ejemplos usan \textbf{datos sintéticos}; nunca pegues datos reales de personas migrantes en pruebas ni
+documentación.
+\item Las llaves y DEK se manejan como cadenas binarias (\texttt{string} de PHP) y se borran con
+\texttt{sodium\_memzero} en cuanto dejan de usarse.
+\item Toda escritura HTTP necesita sesión, el token CSRF (\texttt{X-CSRF-TOKEN}) y, con la atribución activa, la
+cabecera \texttt{X-Acting-Department}.
+\item Los errores de cifrado heredan de \texttt{EncryptionException}; si falta una llave desbloqueada se lanza
+\texttt{KeysLockedException}, que la API traduce a HTTP 423.
+\end{itemize}
+
+% ===========================================================================
+\chapter{Interfaces de cifrado (PHP)}
+
+La Fig.~\ref{fig:sobre} resume el formato de sobre que producen estas clases.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaSobre}
+\caption{Cifrado de sobre de un payload \propia.}
+\label{fig:sobre}
+\end{figure}
+
+\section{EnvelopeCipher}
+Clase final que cifra y descifra un payload JSON con una DEK aleatoria por guardado. Se obtiene del contenedor de
+Laravel: \texttt{app(EnvelopeCipher::class)}.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{70mm} X}
+\toprule
+\textbf{Método} & \textbf{Descripción}\\\midrule
+\texttt{encrypt(array \$payload, string \$resourceType, int|string \$resourceId, string \$purpose): string} & Devuelve el sobre JSON \texttt{\{v, alg, kek, wk, ct\}}. La AAD liga el sobre a la tabla, el id y el propósito.\\
+\texttt{decrypt(string \$envelope, ...): array} & Abre el sobre con las llaves desbloqueadas en la sesión. Falla cerrado: nunca devuelve texto plano alterno.\\
+\texttt{openDek(string \$envelope, ...): string} & Devuelve solo la DEK (para conceder un acceso temporal sin descifrar el payload).\\
+\texttt{rewrap(string \$envelope, ...): string} & Vuelve a envolver la DEK con la llave activa sin tocar \texttt{ct} (rotación y re-sellado al aprobar).\\
+\texttt{aadFor(string \$resourceType, int|string \$resourceId, string \$purpose): string} & Construye la AAD \texttt{casamonarca|env|tabla|id|propósito|v1}.\\
+\bottomrule
+\end{tabularx}
+\caption{Métodos públicos de \texttt{EnvelopeCipher} \propia.}
+\end{table}
+
+\begin{lstlisting}[language=PHP2, caption={Cifrar y descifrar un payload sintético \propia.}]
+use App\Services\Security\Encryption\EnvelopeCipher;
+use App\Services\Security\Encryption\KeysLockedException;
+
+$cipher = app(EnvelopeCipher::class);
+
+// 1. Cifrar: cualquier usuario autenticado puede (solo usa llaves públicas)
+$sobre = $cipher->encrypt(
+    ['nombre' => 'Persona Sintética', 'pais' => 'Honduras'],
+    'migrant_registry_entries', 42, 'registration_payload'
+);
+
+// 2. Descifrar: requiere que el usuario haya desbloqueado su archivo de llave
+try {
+    $datos = $cipher->decrypt($sobre, 'migrant_registry_entries', 42, 'registration_payload');
+} catch (KeysLockedException $e) {
+    abort(423, 'registry_keys_locked');
+}
+
+// 3. Mover el sobre a otro registro falla: la AAD ya no coincide
+$cipher->decrypt($sobre, 'migrant_registry_entries', 43, 'registration_payload'); // EncryptionException
+\end{lstlisting}
+
+\section{KekProvider y PublicKeyKekProvider}
+\texttt{KekProvider} es la interfaz que separa el cifrado de datos de la custodia de llaves. Cambiar de proveedor
+(por ejemplo a AWS KMS) solo exige otra implementación de estos tres métodos:
+
+\begin{lstlisting}[language=PHP2, caption={Interfaz \texttt{KekProvider} \propia.}]
+interface KekProvider
+{
+    public function activeKekId(): string;                              // p. ej. "pk:cand-1"
+    public function wrap(string $dek, string $aad): string;             // envuelve la DEK de 32 bytes
+    public function unwrap(string $kekId, string $wrapped, string $aad): string;
+}
+\end{lstlisting}
+
+\texttt{PublicKeyKekProvider} la implementa con \texttt{sodium\_crypto\_box\_seal} sobre la llave pública X25519 del
+dominio activo. Los identificadores tienen prefijo \texttt{pk:} y el dominio (\texttt{cand} o \texttt{proc}) se
+obtiene con \texttt{PublicKeyKekProvider::domainOf(\$kekId)}. Para elegir el dominio en una operación concreta se usa
+\texttt{KekDomain}:
+
+\begin{lstlisting}[language=PHP2, caption={Sellar con la llave de procesados \propia.}]
+use App\Services\Security\Encryption\KekDomain;
+
+$sobreProc = KekDomain::using('proc', fn () => $cipher->rewrap(
+    $sobre, 'migrant_registry_entries', 42, 'registration_payload'
+));
+\end{lstlisting}
+
+\section{KeyFile}
+Archivo de llave personal de coordinadores y administradores. Contiene un par X25519 (abre las entregas de llaves de
+dominio) y un par Ed25519 (firma accesos temporales), protegidos con Argon2id y \texttt{crypto\_secretbox}.
+
+\firma{KeyFile::create(string \$passphrase): array\{file, public, signing\_public, fingerprint\}\\
+KeyFile::open(string \$file, string \$passphrase): array\{box, sign\}\\
+KeyFile::fingerprint(string ...\$publicKeys): string \ \ // "a1b2-c3d4-e5f6"}
+
+\begin{lstlisting}[language=PHP2, caption={Crear y abrir un archivo de llave \propia.}]
+use App\Services\Security\Encryption\KeyFile;
+
+$nuevo = KeyFile::create('frase-de-paso-larga-de-prueba');
+file_put_contents('coordinador.key.json', $nuevo['file']);   // se entrega a la persona
+echo $nuevo['fingerprint'];                                  // se confirma por voz
+
+$llaves = KeyFile::open(file_get_contents('coordinador.key.json'), 'frase-de-paso-larga-de-prueba');
+// ... usar $llaves['box'] y $llaves['sign'] ...
+sodium_memzero($llaves['box']);
+sodium_memzero($llaves['sign']);
+\end{lstlisting}
+
+Si la frase es incorrecta o el archivo fue alterado, \texttt{open} lanza \texttt{EncryptionException}.
+
+\section{AccessGrantCrypto}
+Primitivas de los accesos temporales que un coordinador concede a un operador sobre un solo registro.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{62mm} X}
+\toprule
+\textbf{Método estático} & \textbf{Descripción}\\\midrule
+\texttt{wrapDek(\$dek, \$aad, \$sessionPublic)} & Sella la DEK (y el hash de la AAD) a la llave de sesión del operador.\\
+\texttt{unwrapDek(\$wrapped, \$aad, \$pub, \$secret)} & La abre; devuelve \texttt{null} si la AAD no coincide.\\
+\texttt{payload(array \$grant)} & Cadena canónica que se firma: id, recurso, usuario, huella, vencimiento, firmante y SHA-256 de las DEK selladas.\\
+\texttt{sign(\$payload, \$signingSecret)} & Firma Ed25519 desprendida.\\
+\texttt{verify(\$payload, \$signature, \$signingPublic)} & Verifica la firma antes de cargar cualquier DEK.\\
+\bottomrule
+\end{tabularx}
+\caption{Métodos de \texttt{AccessGrantCrypto} \propia.}
+\end{table}
+
+En la práctica no se llaman directamente: \texttt{AccessGrantService} orquesta el flujo
+(\texttt{request}, \texttt{grant}, \texttt{deny}, \texttt{revoke}, \texttt{loadInto}) y registra cada paso en la
+bitácora.
+
+% ===========================================================================
+\chapter{Persistencia cifrada en modelos}
+
+\section{Cast EncryptedPayload y trait HasEncryptedPayloads}
+Para que una columna JSON se guarde cifrada basta declarar el \emph{cast}, la lista de columnas cifradas y, si aplica,
+el dominio de llave. El trait sella las columnas \emph{después} de guardar, porque el id del registro forma parte de
+la AAD.
+
+\begin{lstlisting}[language=PHP2, caption={Modelo nuevo con una columna cifrada \propia.}]
+use App\Models\Casts\EncryptedPayload;
+use App\Models\Concerns\HasEncryptedPayloads;
+use Illuminate\Database\Eloquent\Model;
+
+class NotaDeSeguimiento extends Model
+{
+    use HasEncryptedPayloads;
+
+    protected $hidden = ['contenido_enc'];
+
+    protected $casts = [
+        'contenido' => EncryptedPayload::class.':nota_contenido',   // propósito en la AAD
+    ];
+
+    /** columna => [propósito, valor que queda en la columna en claro] */
+    protected array $encryptedPayloads = [
+        'contenido' => ['nota_contenido', '{}'],
+    ];
+
+    public function encryptionKeyDomain(string $column): ?string
+    {
+        return 'proc';   // solo legible con la llave de procesados
+    }
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=PHP2, caption={Migración de la columna cifrada \propia.}]
+Schema::table('notas_de_seguimiento', function (Blueprint $table) {
+    $table->longText('contenido_enc')->nullable()->after('contenido');
+});
+\end{lstlisting}
+
+\begin{lstlisting}[language=PHP2, caption={Uso transparente desde el código \propia.}]
+$nota = NotaDeSeguimiento::create(['contenido' => ['texto' => 'Seguimiento sintético']]);
+$nota->contenido;   // array descifrado, o KeysLockedException (HTTP 423) si no hay llaves
+\end{lstlisting}
+
+El modelo de referencia es \texttt{MigrantRegistryEntry}: sella \texttt{payload\_json} con \texttt{cand} hasta que el
+registro se aprueba y con \texttt{proc} después; \texttt{pending\_payload\_json} siempre usa \texttt{cand}.
+
+% ===========================================================================
+\chapter{Auditoría}
+
+\texttt{AuditEventService} es la única vía para escribir en la bitácora. Cada evento guarda actor, rol, departamento,
+IP, recurso, resultado y metadatos. Los tipos están en el enum \texttt{AuditEventType} (110 casos).
+
+\firma{success(Request \$r, AuditEventType \$tipo, ?User \$actor = null, array \$resource = [], array \$metadata = [])\\
+failure(...)\ \ \ denied(...)\ \ \ \ \ // misma firma; cambian el resultado\\
+console(AuditEventType \$tipo, array \$resource = [], array \$metadata = []) \ // comandos artisan}
+
+\begin{lstlisting}[language=PHP2, caption={Registrar un evento al desbloquear llaves \propia.}]
+use App\Enums\AuditEventType;
+use App\Services\Audit\AuditEventService;
+
+app(AuditEventService::class)->success(
+    $request,
+    AuditEventType::RegistryKeysUnlocked,
+    $request->user(),
+    ['type' => 'registry_keys', 'id' => $request->user()->id],
+    ['domains' => ['cand', 'proc']],     // nunca guardes llaves ni datos personales aquí
+);
+\end{lstlisting}
+
+\nota{\textbf{Regla:} los metadatos de auditoría no deben contener payloads, llaves, frases de paso ni datos
+personales; solo identificadores y conteos.}
+
+% ===========================================================================
+\chapter{API REST}
+
+Base: \texttt{/api}. Respuestas JSON con la forma \texttt{\{"data": ...\}}. La tabla completa de rutas está en el
+manual de desarrollo; aquí se documentan las interfaces que un integrador usa con más frecuencia.
+
+\section{Autenticación y cabeceras}
+\begin{enumerate}
+\item \texttt{GET /api/csrf-token} devuelve el token para \texttt{X-CSRF-TOKEN}.
+\item \texttt{POST /api/login} con \texttt{email} y \texttt{password}; después \texttt{POST /api/login/totp} o el par
+\texttt{/webauthn/login/options|verify}.
+\item La cookie de sesión acompaña cada llamada (\texttt{credentials: 'include'}).
+\item Escrituras: \texttt{X-Acting-Department: <departamento>}.
+\end{enumerate}
+
+\section{Llaves del registro}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{17mm} >{\raggedright\arraybackslash}p{50mm} X}
+\toprule
+\textbf{Método} & \textbf{Ruta} & \textbf{Cuerpo y respuesta}\\\midrule
+GET & \texttt{/registry/keys/status} & \texttt{data: \{enrolled, unlocked, unlocked\_domains, expires\_in\_seconds, ttl\_seconds, mode\}}\\
+POST & \texttt{/registry/keys/unlock} & Cuerpo \texttt{\{key\_file, passphrase\}}; responde el mismo estado. 422 si la frase es incorrecta; 403 si el usuario no tiene entregas de llaves activas.\\
+DELETE & \texttt{/registry/keys/unlock} & Bloquea y borra las llaves de la sesión.\\
+\bottomrule
+\end{tabularx}
+\caption{Interfaz de llaves \propia.}
+\end{table}
+
+\begin{lstlisting}[caption={Respuesta de \texttt{GET /api/registry/keys/status} \propia.}]
+{
+  "data": {
+    "enrolled": true, "unlocked": true, "mode": "publickey",
+    "unlocked_domains": ["cand", "proc"], "unlocked_kek_ids": ["pk:cand-1", "pk:proc-1"],
+    "expires_in_seconds": 3412, "ttl_seconds": 3600
+  }
+}
+\end{lstlisting}
+
+\section{Accesos temporales}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{15mm} >{\raggedright\arraybackslash}p{74mm} X}
+\toprule
+\textbf{Método} & \textbf{Ruta} & \textbf{Descripción}\\\midrule
+GET & \texttt{/registry/access/mine} & Operador: abre su llave de sesión; devuelve huella y solicitudes.\\
+POST & \texttt{/registry/access/requests} & Operador: \texttt{\{resource: "registry"|"arco", resource\_id, reason\}}.\\
+GET & \texttt{/registry/access/requests?status=} & Coordinador: \texttt{requested} o \texttt{granted}.\\
+POST & \texttt{/registry/access/requests/\{id\}/grant} & \texttt{\{fingerprint, minutes\}} (5 a 480); firma el acceso.\\
+POST & \texttt{/registry/access/requests/\{id\}/deny|revoke} & Niega o revoca.\\
+\bottomrule
+\end{tabularx}
+\caption{Interfaz de accesos temporales \propia.}
+\end{table}
+
+\section{Operaciones con reto (options → verify)}
+Las acciones sensibles (aprobar, decidir ARCO, firmar documentos) usan dos llamadas. La primera guarda la
+\emph{intención} y devuelve el reto WebAuthn; la segunda envía la aserción firmada por la llave física. El servidor
+recalcula el hash del payload y rechaza la operación si cambió entre ambas.
+
+\begin{lstlisting}[caption={Aprobación de un registro con reto \propia.}]
+POST /api/registry/migrants/42/approval/options   {"decision":"approve"}
+<- 200 {"data":{"intent":"7f3c...","publicKey":{...}}}
+
+// el navegador llama navigator.credentials.get(publicKey)
+
+POST /api/registry/migrants/42/approval/verify    {"intent":"7f3c...","credential":{...}}
+<- 200 {"data":{"status":"approved"}}
+\end{lstlisting}
+
+\section{Códigos de error}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{14mm} X}
+\toprule
+\textbf{Código} & \textbf{Significado}\\\midrule
+401 & Sin sesión.\\
+403 & Rol, departamento, cuenta inactiva o inscripción de seguridad incompleta.\\
+409 & Conflicto de estado (por ejemplo, una solicitud ARCO ya decidida).\\
+419 & Token CSRF ausente o vencido.\\
+422 & Validación (\texttt{errors} por campo) o falta \texttt{X-Acting-Department}.\\
+423 & \texttt{registry\_keys\_locked}: se necesitan llaves desbloqueadas o un acceso concedido.\\
+\bottomrule
+\end{tabularx}
+\caption{Códigos de error de la API \propia.}
+\end{table}
+
+% ===========================================================================
+\chapter{Cliente web (TypeScript)}
+
+Las funciones de \texttt{Web/src/lib} envuelven la API con tipos. Todas usan \texttt{apiFetch}, que añade
+\texttt{Accept: application/json}, envía la cookie y lanza \texttt{ApiRequestError(message, status, errors)} si la
+respuesta no es 2xx.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{36mm} >{\raggedright\arraybackslash}p{68mm} X}
+\toprule
+\textbf{Módulo} & \textbf{Funciones} & \textbf{Uso}\\\midrule
+\texttt{api.ts} & \texttt{apiFetch<T>(path, init)}, \texttt{buildApiUrl}, \texttt{ApiRequestError} & Base de todas las llamadas.\\
+\texttt{csrf.ts} & \texttt{getCsrfToken()} & Token para escrituras.\\
+\texttt{registryKeys.ts} & \texttt{getRegistryKeyState}, \texttt{unlockRegistryKeys}, \texttt{lockRegistryKeys} & Desbloqueo por sesión.\\
+\texttt{registryAccess.ts} & \texttt{getOperatorAccess}, \texttt{requestAccess}, \texttt{listAccessRequests}, \texttt{grantAccess}, \texttt{denyAccess}, \texttt{revokeAccess} & Accesos temporales.\\
+\texttt{webauthn.ts} & \texttt{getWebauthnAssertion(options)} & Firma con la llave física.\\
+\texttt{i18n.ts} & \texttt{translate(en, es)} (importada como \texttt{t}), \texttt{useAppLocale} & Textos bilingües.\\
+\bottomrule
+\end{tabularx}
+\caption{Módulos principales del cliente \propia.}
+\end{table}
+
+\begin{lstlisting}[language=TS, caption={Desbloquear llaves con un archivo elegido por el usuario \propia.}]
+import { unlockRegistryKeys } from '../lib/registryKeys'
+import { ApiRequestError } from '../lib/api'
+import { translate as t } from '../lib/i18n'
+
+async function onUnlock(file: File, passphrase: string) {
+  try {
+    const keyFile = await file.text()             // el archivo se lee en el navegador
+    const state = await unlockRegistryKeys(keyFile, passphrase)
+    console.log(state.unlocked_domains)          // ['cand', 'proc']
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.status === 422) {
+      alert(t('Wrong passphrase', 'Frase de paso incorrecta'))
+    }
+  }
+}
+\end{lstlisting}
+
+\begin{lstlisting}[language=TS, caption={Flujo operador–coordinador de un acceso temporal \propia.}]
+// Operador: abre su llave de sesión y pide leer el registro 42
+const { fingerprint } = await getOperatorAccess()
+await requestAccess('registry', 42, 'Revisión de datos de salud')
+
+// Coordinador: confirma la huella por voz y concede 30 minutos
+const [pendiente] = await listAccessRequests('requested')
+if (pendiente.fingerprint === huellaDictadaPorElOperador) {
+  await grantAccess(pendiente.id, pendiente.fingerprint, 30)
+}
+\end{lstlisting}
+
+% ===========================================================================
+\chapter{Interfaz de consola (artisan)}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{56mm} X}
+\toprule
+\textbf{Comando y opciones} & \textbf{Descripción}\\\midrule
+\texttt{registry:keys-init --private-dir= --age-recipient= [--generation=1] [--plain]} & Genera los pares de dominio \texttt{cand} y \texttt{proc}; imprime las llaves públicas para \texttt{.env}. \texttt{--plain} solo en desarrollo.\\
+\texttt{registry:keys-enroll \{email\} [--out=]} & Crea el archivo de llave personal y muestra su huella.\\
+\texttt{registry:keys-grant \{email\} --fingerprint= --private-dir= [--age-identity=] [--domains=cand,proc] [--days=90]} & Entrega las llaves de dominio selladas a la llave pública del usuario, tras comprobar la huella.\\
+\texttt{registry:keys-revoke \{email\}} & Revoca llaves y entregas del usuario.\\
+\texttt{registry:keys-rewrap --private-dir= [--dry-run]} & Rota: re-envuelve los sobres con la generación nueva.\\
+\texttt{registry:keys-trace [--json]} & Verifica la coherencia de llaves, sobres y accesos.\\
+\texttt{registry:encrypt-backfill [--dry-run] [--batch=100] [--private-dir=] [--purge-plaintext]} & Cifra registros existentes y comprueba descifrando; la purga es irreversible sin respaldo.\\
+\texttt{registry:synthetic [--count=600] [--months=13] [--seed=] [--purge] [--force]} & Genera o borra datos sintéticos.\\
+\texttt{registry:demo-setup}, \texttt{registry:demo-totp \{email\}} & Solo local: usuarios y llaves de demostración.\\
+\bottomrule
+\end{tabularx}
+\caption{Comandos de consola \propia.}
+\end{table}
+
+\begin{lstlisting}[language=bash, caption={Alta de un coordinador (computadora del administrador) \propia.}]
+php artisan registry:keys-enroll coordinacion@ejemplo.test --out=coordinacion.key.json
+# El coordinador dicta su huella por teléfono: a1b2-c3d4-e5f6
+php artisan registry:keys-grant coordinacion@ejemplo.test \
+    --fingerprint=a1b2-c3d4-e5f6 --private-dir=D:/llaves --age-identity=yubikey.txt
+php artisan registry:keys-trace
+\end{lstlisting}
+
+% ===========================================================================
+\chapter{Extender el SDK}
+
+\begin{enumerate}
+\item \textbf{Otro proveedor de llaves.} Implementa \texttt{KekProvider} (por ejemplo con AWS KMS) y regístralo en el
+contenedor; \texttt{EnvelopeCipher} no cambia. Usa un prefijo propio en \texttt{activeKekId()} para que los sobres
+existentes sigan abriéndose con su proveedor original.
+\item \textbf{Otro dato cifrado.} Sigue el capítulo 3: columna \texttt{*\_enc}, \emph{cast} con un propósito único y
+dominio de llave. Agrega una prueba en \texttt{tests/Feature/Api/Registry} que confirme que la columna en claro no
+contiene el dato.
+\item \textbf{Nuevo endpoint sensible.} Usa el patrón \texttt{options|verify} y registra éxito, fallo y denegación en
+la bitácora.
+\item \textbf{Nueva función cliente.} Añádela en \texttt{Web/src/lib}, tipa la respuesta y usa \texttt{t()} en los
+mensajes.
+\end{enumerate}
+
+\section*{Referencias}
+\addcontentsline{toc}{chapter}{Referencias}
+\small
+Bernstein, D. J., Lange, T. y Schwabe, P. (2012). The security impact of a new cryptographic library. En
+\emph{Progress in Cryptology – LATINCRYPT 2012} (pp. 159–176). Springer.
+
+Dworkin, M. (2007). \emph{Recommendation for block cipher modes of operation: Galois/Counter Mode (GCM) and GMAC}
+(NIST Special Publication 800-38D). National Institute of Standards and Technology.
+
+Laravel. (2026). \emph{Laravel 13.x documentation: Eloquent mutators and casting}. https://laravel.com/docs
+
+W3C. (2021). \emph{Web Authentication: An API for accessing public key credentials, Level 2}. World Wide Web
+Consortium.
+\end{document}

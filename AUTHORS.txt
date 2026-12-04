@@ -1,0 +1,37 @@
+===============================================================================
+ DESARROLLADORES Y CONTACTO
+ Sistema de registro y estadísticas de usuarios en Casa Monarca
+===============================================================================
+
+Equipo de desarrollo (versión 1.0.0, esquema de llaves y estadísticas)
+-------------------------------------------------------------------------------
+Azul Paniagua
+    Correo: azulpaniagua2005@gmail.com
+    Llaves por usuario, demostración local, accesos temporales, ARCO.
+
+Santiago Rodríguez Ramírez
+    Correo: santirodriguezramirez04@gmail.com
+    Cifrado de registros, atribución por departamento, estadísticas,
+    egresos, trazabilidad de llaves, documentación.
+
+Proyecto base (sistema de registro, flujo de revisión, ARCO y documentos)
+-------------------------------------------------------------------------------
+Equipo 601 del repositorio original
+(https://github.com/Krul-dev/CasaMonarca): jorgemuchosnumeros, Raul Gomez,
+DanielGonz y Andrews2114.
+
+Institución
+-------------------------------------------------------------------------------
+Instituto Tecnológico y de Estudios Superiores de Monterrey
+Escuela de Ingeniería y Ciencias
+Ingeniería en Ciencias de Datos y Matemáticas
+
+Socio formador
+-------------------------------------------------------------------------------
+Casa Monarca. Ayuda Humanitaria al Migrante, A.B.P.
+Monterrey, Nuevo León, México
+
+Repositorio y reporte de errores
+-------------------------------------------------------------------------------
+https://github.com/santirdzrmz/CasaMonarca
+https://github.com/santirdzrmz/CasaMonarca/issues

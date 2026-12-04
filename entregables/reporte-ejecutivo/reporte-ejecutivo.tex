@@ -1,0 +1,166 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Reporte ejecutivo}
+\input{../comun/datos}
+\input{../comun/estilo}
+\input{../comun/diagramas}
+% Límite de 6 páginas: los capítulos no empiezan en hoja nueva
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]{\Large\bfseries\color{azulTec}}{\thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{12pt}{6pt}
+
+\begin{document}
+\input{../comun/portada}
+\setcounter{page}{2}
+
+\chapter*{Resumen ejecutivo}
+\addcontentsline{toc}{chapter}{Resumen ejecutivo}
+
+\textbf{Problema.} Casa Monarca recibía a las personas migrantes con un formulario de Google Forms. Las respuestas
+(nombre, país de origen, situación familiar, trayecto, salud, motivo de salida) quedaban en una hoja de cálculo
+legible para cualquiera con acceso a la cuenta, sin control por rol, sin registro de quién consultó qué y sin forma
+de demostrar el cumplimiento de los derechos de Acceso, Rectificación, Cancelación y Oposición (ARCO) que exige la ley
+mexicana de protección de datos personales.
+
+\textbf{Objetivos iniciales.} (1) Sustituir el formulario por un registro digital con flujo de revisión y aprobación;
+(2) proteger los registros con criptografía de clave pública, de modo que \emph{guardar} no implique \emph{poder leer};
+(3) gestionar la identidad del personal con autenticación fuerte (contraseña más llave física o código TOTP);
+(4) ofrecer estadísticas agregadas para la operación del albergue, y (5) atender solicitudes ARCO con evidencia.
+
+\textbf{Qué se desarrolló.} Una aplicación web (API en Laravel 13 y PHP 8.3, interfaz en React 19) desplegable en el
+hospedaje compartido de HostGator que ya usa la organización. Cada registro se cifra con AES-256-GCM usando una
+llave de datos aleatoria; esa llave se envuelve con la llave \emph{pública} de su etapa (candidatos o procesados),
+por lo que el servidor puede guardar pero no leer. Solo coordinadores y administradores, con su archivo de llave
+personal, pueden descifrar; el personal operativo recibe accesos temporales firmados a un único registro.
+
+\textbf{Resultado e impacto.} La versión final integra el trabajo de los dos integrantes, pasa las pruebas
+automatizadas del backend y del frontend en integración continua y fue verificada en un entorno local. El impacto
+principal es que una filtración de la base de datos o del servidor apagado ya no expone los datos personales, y que
+toda acción sensible queda firmada, atribuida a una persona y a un departamento, y registrada en una bitácora que no
+se puede editar.
+
+\textbf{Estado actual.} \emph{Piloto}: funcional y probado en entorno local y de pruebas; falta generar las llaves
+reales de dominio con la YubiKey del administrador y desplegar en el servidor de producción.
+
+\chapter{Objetivos contra resultados}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{37mm} >{\raggedright\arraybackslash}X >{\centering\arraybackslash}p{19mm}}
+\toprule
+\textbf{Objetivo} & \textbf{Resultado} & \textbf{Estado}\\\midrule
+Registro digital con flujo & Cuestionario equivalente al formulario; estados borrador → revisión → aprobación, con correcciones, edición de registros aprobados y registro de egreso del albergue. & Cumplido\\
+Cifrado con clave pública & Cifrado de sobre (AES-256-GCM + \texttt{crypto\_box\_seal} sobre X25519) con dos dominios de llave y re-sellado al aprobar. & Cumplido\\
+Identidad del personal & Invitaciones verificadas fuera de banda, TOTP, llaves físicas WebAuthn y firma con llave de cada decisión. & Cumplido\\
+Estadísticas & Tablero con filtros por fecha, edad y estancia, y exportación CSV de cifras agregadas. & Cumplido\\
+Derechos ARCO & Solicitudes firmadas con decisión de coordinación o administración; la cancelación anonimiza el registro. & Cumplido\\
+Archivos adjuntos cifrados & Documentos guardados en disco privado, todavía sin el modelo de llaves. & Pendiente\\
+\bottomrule
+\end{tabularx}
+\caption{Objetivos iniciales y resultado alcanzado \propia.}
+\end{table}
+
+\textbf{Qué se adaptó.} El primer diseño usaba una sola llave maestra simétrica (KEK) guardada en un archivo del
+servidor, respaldada con el esquema de Shamir 2 de 3. Al analizarlo vimos que quien comprometiera el servidor tendría
+también la llave, así que lo sustituimos por llaves públicas por dominio y por usuario: las llaves privadas nunca
+viven en el servidor. También se descartó, por ahora, AWS KMS (costo, cuenta y dependencia de un tercero) y se dejó
+preparada la interfaz para adoptarlo. La propuesta de certificados X.509 se resolvió con un registro de llaves
+públicas firmadas y su historial, que cumple el papel de un certificado ligero.
+
+\textbf{Pendientes para siguientes versiones.} Cifrar con el mismo modelo los archivos adjuntos, el PDF del registro y
+las exportaciones; mover el descifrado al navegador; un flujo reforzado para crear y recuperar cuentas de
+administrador; y el despliegue productivo con la generación ceremonial de llaves.
+
+\chapter{Solución implementada}
+
+La aplicación cubre el ciclo completo de un registro: un voluntario captura el cuestionario; personal no coordinador lo
+revisa; coordinación lo aprueba o rechaza tocando su llave física; el registro aprobado se vuelve a sellar con la llave
+del dominio de procesados, alimenta las estadísticas y puede ser objeto de una solicitud ARCO. La Fig.~\ref{fig:llaves}
+resume quién tiene qué llave.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaLlaves}
+\caption{Distribución de llaves por rol: guardar no implica poder leer \propia.}
+\label{fig:llaves}
+\end{figure}
+
+\textbf{Usuarios.} Cuatro roles: \emph{voluntario} (captura, sin llaves), \emph{no coordinador} (revisa con accesos
+temporales), \emph{coordinador} (aprueba, decide ARCO, ve estadísticas e invita personal) y \emph{administrador}
+(cuentas, bitácora y custodia de llaves). Cada cambio se registra con el departamento desde el que se actúa.
+
+\textbf{Alcance final.} Registro y revisión de migrantes, egresos, estadísticas y CSV, solicitudes ARCO, documentos con
+firma y paquete de verificación, gestión de cuentas e invitaciones, bitácora de auditoría y nueve manuales de usuario
+por rol. No incluye integración con otros sistemas de la organización ni aplicación móvil.
+
+\chapter{Impacto en la organización}
+
+\textbf{Reducción de riesgos.} Es el impacto principal. Antes, los datos se guardaban en claro y cualquier persona con
+la cuenta podía leerlos o copiarlos sin dejar rastro. Ahora (Tabla~\ref{tab:antes}) la lectura exige una llave
+personal, cada consulta por personal operativo requiere un acceso concedido, firmado y con vencimiento, y el comando
+\texttt{registry:keys-trace} verifica que llaves, sobres cifrados y accesos sean consistentes.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{38mm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Aspecto} & \textbf{Antes (Google Forms)} & \textbf{Después}\\\midrule
+Lectura de datos & Cualquiera con acceso a la hoja & Solo con llave personal o acceso temporal firmado\\
+Robo de la base de datos & Expone todo & Expone solo texto cifrado\\
+Trazabilidad & Ninguna & Bitácora de solo anexar con persona, departamento e IP\\
+Autenticación & Contraseña de la cuenta compartida & Cuenta individual + TOTP o llave física\\
+Calidad del dato & Sin revisión & Revisión y aprobación con firma; validación de fechas\\
+Estadísticas & Conteo manual en hoja de cálculo & Tablero automático y CSV\\
+ARCO & Sin procedimiento & Solicitud firmada, decisión y evidencia\\
+\bottomrule
+\end{tabularx}
+\caption{Comparativo antes y después \propia.}
+\label{tab:antes}
+\end{table}
+
+\textbf{Productividad y ahorro.} El tablero sustituye el conteo manual de llegadas, nacionalidades y tiempos de
+trayecto, y la exportación CSV deja los datos listos para informes a donantes. La solución corre sobre el hospedaje que
+la organización ya paga y sus bibliotecas criptográficas (libsodium y OpenSSL) vienen incluidas en PHP, por lo que no
+añade costos de licencias ni de servicios en la nube. No se midieron tiempos en operación real porque el sistema aún no
+está en producción; esa medición queda como primera tarea del piloto.
+
+\chapter{Lecciones y hallazgos}
+
+\textbf{Qué funcionó bien.} Diseñar primero las pruebas de concepto (llaves por nivel y por dominio) antes de tocar la
+aplicación; separar cifrado de datos y custodia de llaves con una interfaz (\texttt{KekProvider}), que permitió cambiar
+de llave simétrica a llaves públicas sin reescribir el resto; y la integración continua, que detectó a tiempo los
+cambios de comportamiento al unir el trabajo de ambos integrantes.
+
+\textbf{Qué se puede mejorar.} Mientras dura una sesión, el servidor tiene en memoria las llaves desbloqueadas: un
+atacante con control del servidor \emph{en vivo} podría usarlas. Descifrar en el navegador lo evitaría, a costa de
+complicar estadísticas y búsquedas. También conviene coordinar antes las ramas para reducir conflictos al integrar.
+
+\textbf{Riesgos detectados.} (1) Perder todas las copias de las llaves privadas de dominio destruye los datos: se
+requieren dos YubiKeys y respaldo fuera de línea. (2) El proveedor de hospedaje no ha confirmado el cifrado de discos y
+respaldos. (3) Los archivos adjuntos aún no están cifrados con el modelo de llaves.
+
+\chapter{Estado actual y próximos pasos}
+
+\textbf{Estado: piloto.} El código final está integrado, probado y documentado; falta el despliegue productivo.
+
+\textbf{Recomendaciones.}
+\begin{itemize}
+\item \textbf{Mejoras:} realizar la ceremonia de generación de llaves con dos YubiKeys, activar el cifrado por etapas
+(copia en claro, migración, prueba de restauración y solo entonces borrado del texto plano) y medir tiempos de
+captura durante el piloto.
+\item \textbf{Nuevas funcionalidades:} cifrado de adjuntos y PDF, descifrado en el navegador y flujo reforzado para
+cuentas de administrador.
+\item \textbf{Escalabilidad:} adoptar AWS KMS (alrededor de 2 USD al mes) cuando exista la cuenta, y una autoridad
+certificadora con certificados X.509 si la organización crece a varias sedes.
+\end{itemize}
+
+\section*{Referencias}
+\small
+Cámara de Diputados del H. Congreso de la Unión. (2025). \emph{Ley Federal de Protección de Datos Personales en
+Posesión de los Particulares}. Diario Oficial de la Federación, 20 de marzo de 2025.
+
+Dworkin, M. (2007). \emph{Recommendation for block cipher modes of operation: Galois/Counter Mode (GCM) and GMAC}
+(NIST Special Publication 800-38D). National Institute of Standards and Technology.
+
+Bernstein, D. J. (2006). Curve25519: New Diffie-Hellman speed records. En \emph{Public Key Cryptography – PKC 2006}
+(pp. 207–228). Springer.
+\end{document}

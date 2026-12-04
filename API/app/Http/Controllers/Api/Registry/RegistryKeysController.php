@@ -17,6 +17,14 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
+/**
+ * Per-session unlocking of the registry domain keys (coordinators and admins).
+ *
+ * The server only stores public keys. Each user holds a personal key file; the admin delivers the domain
+ * private keys sealed to that file's X25519 key ("grants"). Unlocking opens the key file with the passphrase,
+ * opens the user's grants and keeps the domain keys in the session cache until the TTL ends or the user locks.
+ * See docs/operations/registry-user-keys.md.
+ */
 class RegistryKeysController extends Controller
 {
     public function __construct(
@@ -24,6 +32,7 @@ class RegistryKeysController extends Controller
         private readonly AuditEventService $audit,
     ) {}
 
+    /** GET /registry/keys/status: whether the user is enrolled, which domains are unlocked and for how long. */
     public function status(Request $request): JsonResponse
     {
         return response()->json(['data' => $this->state($request)]);
@@ -47,6 +56,7 @@ class RegistryKeysController extends Controller
             throw ValidationException::withMessages(['passphrase' => ['The key file or passphrase is not valid.']]);
         }
 
+        // Open every active grant addressed to this user; a grant that does not open is skipped, not fatal.
         $unlocked = [];
         $openedGrants = [];
 
@@ -63,6 +73,7 @@ class RegistryKeysController extends Controller
             $unlocked[RegistrySessionKeys::SIGNING_ENTRY] = $secrets['sign'];
         }
 
+        // The personal private keys are no longer needed; wipe them from memory right away.
         sodium_memzero($secrets['box']);
         sodium_memzero($secrets['sign']);
 
@@ -83,6 +94,7 @@ class RegistryKeysController extends Controller
         return response()->json(['data' => $this->state($request)]);
     }
 
+    /** DELETE /registry/keys/unlock: forgets the session keys before the TTL ends. */
     public function lock(Request $request): JsonResponse
     {
         $this->sessionKeys->forget($request->session()->getId());

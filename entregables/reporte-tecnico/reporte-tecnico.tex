@@ -1,0 +1,528 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Reporte técnico}
+\input{../comun/datos}
+\input{../comun/estilo}
+\input{../comun/diagramas}
+\newcommand{\ev}[2]{\href{\RepoBlob/#1}{#2}}
+
+\begin{document}
+\input{../comun/portada}
+\pagenumbering{roman}
+\tableofcontents
+\listoftables
+\listoffigures
+\lstlistoflistings
+\clearpage
+\pagenumbering{arabic}
+
+% ===========================================================================
+\chapter*{Abstract}
+\addcontentsline{toc}{chapter}{Abstract}
+
+Casa Monarca, albergue para personas migrantes en Monterrey, registraba a quienes atiende mediante un formulario de
+Google Forms cuyas respuestas quedaban en claro en una hoja de cálculo. Este reporte documenta el diseño y la
+implementación de un sistema web de registro y estadísticas que protege esos datos con criptografía de clave pública.
+Cada registro se cifra con AES-256-GCM usando una llave de datos (DEK) aleatoria por guardado; la DEK se envuelve con
+\texttt{crypto\_box\_seal} (acuerdo de llaves X25519 efímero y XSalsa20-Poly1305) hacia la llave pública del dominio
+del registro: \emph{candidatos} antes de aprobarse y \emph{procesados} después. Como el servidor solo conoce llaves
+públicas, puede guardar pero no leer. Coordinadores y administradores desbloquean las llaves privadas de dominio con un
+archivo de llave personal protegido con Argon2id; el personal operativo recibe accesos temporales a un único registro,
+firmados con Ed25519 y ligados a una llave de sesión cuya huella se confirma en voz alta. La identidad del personal se
+gestiona con invitaciones verificadas fuera de banda, TOTP y llaves físicas WebAuthn, y toda acción sensible queda en
+una bitácora de solo anexar con atribución por departamento. La solución se construyó con Laravel 13 y React 19 para
+el hospedaje compartido de HostGator que la organización ya utiliza. El resultado integra el trabajo de dos
+integrantes, pasa 49 archivos de pruebas del backend y 19 del frontend en integración continua, y deja como trabajo
+futuro el cifrado de archivos adjuntos, el descifrado en el navegador y el despliegue productivo.
+
+% ===========================================================================
+\chapter{Introducción}
+
+\section{El reto}
+Casa Monarca. Ayuda Humanitaria al Migrante brinda alojamiento, alimentación, atención médica, psicológica y legal a
+personas en tránsito o que buscan quedarse en Monterrey. Para planear sus servicios y rendir cuentas a donantes
+necesita saber cuántas personas llegan, de dónde vienen, cuánto tardan en llegar y qué servicios solicitan. Hasta
+ahora esa información se capturaba con un formulario de Google Forms de más de cuarenta preguntas: datos de
+identidad, nacionalidad, escolaridad, situación familiar, ruta migratoria, salud y motivo de salida del país.
+
+Esa información es especialmente sensible: revela la condición migratoria y, en muchos casos, situaciones de
+violencia o persecución. Con el formulario, las respuestas quedaban en una hoja de cálculo que cualquier persona con
+acceso a la cuenta podía leer, copiar o descargar, sin distinguir roles y sin dejar rastro de las consultas.
+
+El reto del bloque fue construir un \emph{gestor de identidades} y un sistema de registro que aplique lo visto sobre
+criptografía de clave pública para que: (1) cada persona del personal tenga una identidad digital fuerte; (2) los
+registros se guarden cifrados y solo las personas autorizadas puedan leerlos; (3) se generen estadísticas útiles sin
+exponer registros individuales, y (4) se puedan atender los derechos ARCO de las personas migrantes.
+
+\section{Restricciones}
+\begin{itemize}
+\item \textbf{Infraestructura:} la organización tiene un plan de hospedaje compartido en HostGator con cPanel, PHP y
+MySQL 5.7. No hay procesos persistentes ni acceso de administrador al servidor.
+\item \textbf{Personal no técnico:} voluntarios y coordinadores deben poder operar el sistema sin conocimientos de
+criptografía; las llaves deben ser invisibles en el trabajo diario salvo para quien las custodia.
+\item \textbf{Marco legal:} la Ley Federal de Protección de Datos Personales en Posesión de los Particulares obliga a
+proteger los datos con medidas de seguridad y a atender las solicitudes de acceso, rectificación, cancelación y
+oposición (Cámara de Diputados, 2025).
+\item \textbf{Equipo:} dos integrantes trabajando en paralelo sobre un repositorio base desarrollado por el grupo,
+del 4 de septiembre al 29 de noviembre de 2026.
+\end{itemize}
+
+\section{Organización del documento}
+El capítulo~\ref{cap:marco} resume las técnicas y soluciones revisadas y qué tomamos de cada una. El
+capítulo~\ref{cap:desarrollo} describe la propuesta, sus justificaciones y los componentes desarrollados. El
+capítulo~\ref{cap:resultados} presenta los resultados y la tabla de validaciones con enlaces a las pruebas, y el
+capítulo~\ref{cap:conclusiones} cierra con conclusiones y trabajo futuro. El \emph{Manual de desarrollo} complementa
+este reporte con el detalle de \emph{cómo} se construyó cada componente.
+
+% ===========================================================================
+\chapter{Marco de referencia}\label{cap:marco}
+
+\section{Criptografía de clave pública}
+La criptografía de clave pública resuelve el problema de distribuir llaves: cada participante tiene un par de llaves,
+y lo cifrado con la pública solo se abre con la privada. Diffie y Hellman (1976) propusieron el acuerdo de llaves
+sobre el problema del logaritmo discreto y Rivest, Shamir y Adleman (1978) el primer sistema práctico de cifrado y
+firma, RSA, basado en la dificultad de factorizar enteros. La Tabla~\ref{tab:fortaleza} compara la fortaleza de RSA
+con la de cifrados simétricos, y muestra por qué los sistemas modernos prefieren curvas elípticas: ofrecen la misma
+seguridad con llaves mucho más cortas.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lll}
+\toprule
+\textbf{Seguridad (bits)} & \textbf{RSA (módulo)} & \textbf{Curva elíptica (orden)}\\\midrule
+112 & 2048 & 224\\
+128 & 3072 & 256 (p.\ ej.\ Curve25519)\\
+192 & 7680 & 384\\
+256 & 15360 & 512\\
+\bottomrule
+\end{tabular}
+\caption{Fortaleza comparable de RSA y de curvas elípticas (tomado de Barker, 2020).}
+\label{tab:fortaleza}
+\end{table}
+
+Bernstein (2006) diseñó Curve25519 para el acuerdo de llaves Diffie-Hellman (X25519) con implementaciones rápidas y
+resistentes a ataques de tiempo, y Bernstein et al. (2012) la firma Ed25519 sobre la curva de Edwards equivalente.
+Ambas son la base de la biblioteca libsodium (Denis, 2024), incluida en PHP desde la versión 7.2.
+
+\section{Cifrado simétrico autenticado y cifrado de sobre}
+Para cifrar volúmenes de datos se usa criptografía simétrica. AES en modo GCM (Dworkin, 2007) cifra y además
+autentica: produce una etiqueta de 128 bits que detecta cualquier modificación del texto cifrado y de los
+\emph{datos adicionales autenticados} (AAD), que no se cifran pero quedan ligados al mensaje. El \emph{cifrado de
+sobre} (envelope encryption), recomendado en la gestión de llaves (Barker, 2020) y usado por servicios como AWS KMS,
+combina ambos mundos: los datos se cifran con una llave de datos (DEK) y la DEK se cifra (``envuelve'') con una llave
+maestra (KEK). Así rotar la KEK solo exige volver a envolver las DEK, no recifrar los datos.
+
+\section{Derivación de llaves a partir de contraseñas}
+Una contraseña no es una llave: tiene poca entropía y puede atacarse por diccionario. Argon2 (Biryukov et al., 2016),
+ganador de la Password Hashing Competition, deriva llaves con un costo deliberado de memoria y tiempo; su variante
+Argon2id resiste ataques con GPU y de canal lateral.
+
+\section{Autenticación fuerte}
+TOTP (M'Raihi et al., 2011) genera códigos de un solo uso a partir de un secreto compartido y la hora (HMAC-SHA1 en
+ventanas de 30 segundos). WebAuthn (W3C, 2021) permite autenticarse y firmar retos con una llave física (por ejemplo,
+una YubiKey): la llave privada nunca sale del dispositivo y la firma queda ligada al origen del sitio, lo que impide el
+\emph{phishing}.
+
+\section{Compartición de secretos}
+El esquema de Shamir (1979) divide un secreto en $n$ partes de modo que cualquier subconjunto de $k$ lo reconstruye y
+menos de $k$ no revelan nada. Lo evaluamos para respaldar la llave maestra entre Dirección, TI y Legal (2 de 3).
+
+\section{Soluciones y bibliotecas revisadas}
+\begin{itemize}
+\item \textbf{PyCryptodome} (Legrandin, 2024): biblioteca de Python con RSA, ECC, AES-GCM y firmas. La usamos en el
+bloque para practicar cifrado híbrido RSA-OAEP + AES; de ahí tomamos la idea de envolver una llave simétrica con una
+pública. En el producto usamos libsodium porque viene incluida en PHP y su \texttt{crypto\_box\_seal} implementa ese
+patrón con curvas elípticas sin parámetros que configurar.
+\item \textbf{e.firma del SAT} (Servicio de Administración Tributaria, s.\,f.): cada contribuyente tiene un
+certificado X.509 emitido por el SAT y una llave privada en un archivo \texttt{.key} protegido con contraseña. De
+este modelo tomamos el \emph{archivo de llave personal protegido con contraseña} y la idea de un registro central de
+llaves públicas que ata cada llave a una persona; en lugar de una autoridad certificadora usamos un registro de
+llaves públicas firmantes con historial, que cumple el papel de un certificado ligero.
+\item \textbf{age} (Valsorda, 2019): herramienta de cifrado de archivos con X25519 que admite llaves en YubiKey. La
+usamos para proteger las llaves privadas de dominio y los respaldos de la base de datos.
+\item \textbf{AWS KMS}: servicio de gestión de llaves con cifrado de sobre administrado. Se descartó para la primera
+versión (sección~\ref{sec:decisiones}) pero el diseño permite adoptarlo después.
+\item \textbf{Laravel Encryption}: cifra con AES-256-CBC y HMAC usando la \texttt{APP\_KEY} del servidor. Es útil
+para datos que el servidor debe leer (como el motivo de egreso), pero no protege contra quien controla el servidor,
+por eso no lo usamos para los registros.
+\end{itemize}
+
+Siguiendo a Ramió Aguirre (2006), entendemos la criptografía como el uso de métodos y técnicas para cifrar y proteger
+un mensaje o archivo ``por medio de un algoritmo, usando una o más claves''. En este proyecto la pregunta central no
+fue \emph{qué} algoritmo usar, sino \emph{quién tiene cada llave}.
+
+% ===========================================================================
+\chapter{Desarrollo}\label{cap:desarrollo}
+
+\section{Propuesta}
+
+\subsection{Arquitectura}
+La solución es una aplicación web de tres capas (Fig.~\ref{fig:arq}): una interfaz de página única en React que se
+comunica por HTTPS con una API REST en Laravel, la cual guarda en MySQL los registros cifrados, la bitácora y las
+llaves públicas. Las llaves privadas de dominio nunca residen en el servidor: viven cifradas con \texttt{age} en la
+computadora del administrador, abiertas con su YubiKey.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaArquitectura}
+\caption{Arquitectura general de la solución \propia.}
+\label{fig:arq}
+\end{figure}
+
+\subsection{Decisiones y su justificación}\label{sec:decisiones}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{34mm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}p{40mm}}
+\toprule
+\textbf{Decisión} & \textbf{Justificación} & \textbf{Alternativa descartada}\\\midrule
+HostGator compartido & La organización ya paga el plan; PHP trae libsodium y OpenSSL; sin costo adicional ni cuenta nueva. & AWS (EC2 + KMS): costo mensual, cuenta y administración de un tercero.\\
+Llaves públicas por dominio & El servidor cifra sin poder descifrar; un robo de la base de datos o del servidor apagado no expone datos. & KEK simétrica en archivo: quien toma el servidor toma la llave.\\
+AES-256-GCM para datos & Estándar NIST, autenticado, acelerado por hardware; la AAD ata el texto cifrado a su registro. & AES-CBC + HMAC: dos primitivas y más formas de equivocarse.\\
+X25519 + XSalsa20-Poly1305 (\texttt{crypto\_box\_seal}) & Envuelve la DEK con un acuerdo Diffie-Hellman efímero por sobre; llaves de 32 bytes. & RSA-OAEP: llaves de 3072 bits para la misma seguridad.\\
+Ed25519 para firmar accesos & Firmas cortas y deterministas; verificación rápida en cada petición. & ECDSA: requiere aleatoriedad de calidad al firmar.\\
+Argon2id para archivos de llave & Costo de memoria contra ataques por diccionario a la contraseña. & PBKDF2: barato de paralelizar en GPU.\\
+Llave privada fuera del servidor & Sin proceso persistente en hosting compartido no hay dónde custodiarla de forma segura. & Llave derivada de contraseña en el servidor; YubiKey como KEK (pide toque en cada uso).\\
+Dos dominios (\texttt{cand}, \texttt{proc}) & Separar lo no aprobado de lo oficial; revocar acceso a uno sin afectar al otro. & Una llave para todo.\\
+\bottomrule
+\end{tabularx}
+\caption{Decisiones de diseño y alternativas \propia.}
+\label{tab:decisiones}
+\end{table}
+
+\subsection{Evolución de la propuesta}
+La propuesta pasó por tres etapas, documentadas en la bitácora del equipo. Primero se propuso autenticación con
+certificados X.509 y mTLS; se descartó porque el hosting compartido no permite configurar la verificación de
+certificados del cliente y porque instalar certificados en los equipos del albergue era poco práctico. Después se
+implementó cifrado de sobre con una KEK simétrica en archivo y se escribieron cuatro propuestas de custodia (archivo
+con respaldo Shamir, AWS KMS, broker de descifrado y llaves por usuario). Al compararlas concluimos que la KEK en el
+servidor no protegía contra su compromiso, y en noviembre se adoptó un esquema único de llaves públicas por dominio y
+por usuario, eliminando la KEK simétrica del código. La interfaz \texttt{KekProvider} permitió este cambio sin
+modificar el cifrado de los datos.
+
+\subsection{Cifrado de sobre}
+La Fig.~\ref{fig:sobre} muestra cómo se cifra cada registro. La DEK es nueva en cada guardado. La AAD incluye el
+entorno, la tabla, el identificador y el propósito, de modo que un sobre copiado a otro registro, columna o entorno
+falla al descifrarse. La DEK envuelta lleva además el SHA-256 de la AAD, para que tampoco pueda reutilizarse.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaSobre}
+\caption{Cifrado de sobre de un registro \propia.}
+\label{fig:sobre}
+\end{figure}
+
+\begin{lstlisting}[language=PHP2, caption={Cifrado de un registro en \texttt{EnvelopeCipher::encrypt} \propia.}, label=lst:sobre]
+$aad = $this->aad($resourceType, $resourceId, $purpose); // casamonarca|env|tabla|id|propósito|v1
+$dek = random_bytes(32);                                   // llave de datos nueva en cada guardado
+try {
+    $plaintext = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+    return json_encode([
+        'v'   => self::FORMAT_VERSION,                      // versión del formato
+        'alg' => self::ALGORITHM,                           // A256GCM
+        'kek' => $this->keks->activeKekId(),                // p. ej. pk:cand-1
+        'wk'  => base64_encode($this->keks->wrap($dek, $aad)),            // DEK sellada a la pública
+        'ct'  => base64_encode(Aes256Gcm::seal($dek, $plaintext, $aad)),  // datos cifrados
+    ], JSON_THROW_ON_ERROR);
+} finally {
+    sodium_memzero($dek);                                  // la DEK no queda en memoria
+}
+\end{lstlisting}
+
+\subsection{Llaves por rol}
+La Fig.~\ref{fig:llaves} resume quién tiene qué llave. El voluntario no tiene ninguna: el servidor cifra con llaves
+públicas. Coordinadores y administradores tienen un archivo de llave personal con un par X25519 (para recibir
+entregas) y uno Ed25519 (para firmar), cifrado con una contraseña que solo ellos conocen mediante Argon2id y
+\texttt{crypto\_secretbox}. El administrador les \emph{entrega} las llaves privadas de dominio selladas a su llave
+pública X25519, con vencimiento de 90 días, después de confirmar la huella de su llave por otro canal.
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaLlaves}
+\caption{Distribución de llaves por rol \propia.}
+\label{fig:llaves}
+\end{figure}
+
+El personal no coordinador (operador) recibe al iniciar sesión una llave de sesión X25519 ($K_s$). Para leer un
+registro solicita acceso; un coordinador con sus llaves desbloqueadas abre la DEK de ese registro, la sella para
+$K_s$ y firma la concesión con Ed25519. La firma cubre el registro, el operador, la huella de $K_s$, el vencimiento,
+el firmante y el hash de la DEK sellada (Código~\ref{lst:grant}); en cada petición el servidor verifica la firma
+contra la llave registrada del firmante.
+
+\begin{lstlisting}[language=PHP2, caption={Texto canónico firmado en un acceso temporal (\texttt{AccessGrantCrypto}) \propia.}, label=lst:grant]
+public static function payload(array $grant): string
+{
+    return implode('|', [
+        'registry-access-grant',
+        $grant['id'], $grant['resource_type'], $grant['resource_id'],
+        $grant['user_id'],
+        KeyFile::fingerprint($grant['sessionPublic']), // huella de Ks leída en voz alta
+        $grant['expires_at'],
+        $grant['signed_by'],
+        hash('sha256', $grant['wrapped_deks']),         // ata la firma a las DEK selladas
+    ]);
+}
+public static function sign(string $payload, string $signingSecret): string
+{
+    return base64_encode(sodium_crypto_sign_detached($payload, $signingSecret)); // Ed25519
+}
+\end{lstlisting}
+
+La huella de una llave son los primeros 12 caracteres hexadecimales del BLAKE2b de sus llaves públicas, en grupos de
+cuatro (por ejemplo \texttt{3f9a-07c1-be42}); es lo bastante corta para leerse por teléfono y suficiente para detectar
+una sustitución.
+
+\section{Desarrollo de componentes}
+
+\subsection{BackEnd}
+El backend es una API Laravel 13 con 35 migraciones y 33 tablas. Los componentes más relevantes son:
+\begin{itemize}
+\item \textbf{Capa de cifrado} (\texttt{app/Services/Security/Encryption}, 19 clases): \texttt{EnvelopeCipher},
+\texttt{Aes256Gcm}, \texttt{PublicKeyKekProvider}, \texttt{KeyFile}, \texttt{AccessGrantCrypto},
+\texttt{RegistrySessionKeys} y \texttt{OperatorSessionKeys}. El \emph{cast} \texttt{EncryptedPayload} cifra y descifra
+de forma transparente las columnas \texttt{*\_enc} de los modelos. Las lecturas fallan cerradas: si falta una llave
+se lanza \texttt{KeysLockedException} y la API responde 423.
+\item \textbf{Registro de migrantes} (\texttt{MigrantRegistryService}): cuestionario versionado, borradores, flujo de
+revisión y aprobación, edición de aprobados mediante propuestas pendientes, re-sellado al dominio \texttt{proc} al
+aprobar (\texttt{resealForKeyDomain}) y egresos del albergue.
+\item \textbf{ARCO} (\texttt{MigrantArcoService}): solicitudes firmadas con WebAuthn, decisión de coordinación o
+escalamiento a administración, expediente de acceso descargable y anonimización en la cancelación.
+\item \textbf{Estadísticas} (\texttt{MigrantRegistryStatisticsService} y \texttt{...Csv}): agregados por nacionalidad,
+escolaridad, género, llegadas y egresos por mes, días de México a Monterrey (mediana y rango intercuartil) y servicios
+solicitados; exportación CSV con protección contra inyección de fórmulas.
+\item \textbf{Retos de seguridad}: toda operación sensible sigue el patrón \emph{options → verify}: el servidor guarda la
+intención y el hash de la carga en \texttt{security\_challenge\_intents}, el navegador firma el reto con la llave física
+y el servidor vuelve a comprobar el hash antes de actuar.
+\item \textbf{Auditoría y departamentos}: \texttt{AuditEventService} escribe eventos de solo anexar; el middleware
+\texttt{requireDepartment} exige la cabecera \texttt{X-Acting-Department} en cada escritura.
+\item \textbf{Comandos de administración}: \texttt{registry:keys-init}, \texttt{keys-enroll}, \texttt{keys-grant},
+\texttt{keys-revoke}, \texttt{keys-rewrap}, \texttt{keys-trace}, \texttt{encrypt-backfill} y \texttt{registry:synthetic}.
+\end{itemize}
+
+\subsection{FrontEnd}
+El frontend es una aplicación React 19 con TypeScript, construida con Vite y sin enrutador externo
+(\texttt{appRoutes.ts} define rutas, módulo requerido y roles permitidos). La interfaz es bilingüe mediante
+\texttt{t("en", "es")}. Sus componentes principales son el formulario del cuestionario, las bandejas de revisión y
+aprobación, el panel de desbloqueo de llaves y la barra de estado de llaves, los paneles de acceso temporal del
+operador y del coordinador, el diálogo de egreso, el espacio ARCO, el tablero de estadísticas con gráficas propias en
+SVG y el selector de departamento. La API de WebAuthn del navegador se usa para iniciar sesión y para firmar cada
+decisión.
+
+\subsection{Conexión de los componentes}
+El navegador obtiene una cookie de sesión y un token CSRF de Laravel. Cada petición de escritura lleva la cabecera
+\texttt{X-Acting-Department}. Para una operación sensible el frontend pide \texttt{.../options}, recibe un reto,
+lo firma con \texttt{navigator.credentials.get()} y envía la aserción a \texttt{.../verify}. Las llaves desbloqueadas
+se guardan en el caché del servidor cifradas con \texttt{APP\_KEY}, ligadas a la sesión y con vencimiento de 60
+minutos; el middleware \texttt{LoadRegistryKeys} las carga solo durante la petición. En desarrollo, Docker Compose
+levanta web (5173), API (8080) y MySQL 5.7.44; en producción la SPA compilada y la API se sirven desde el mismo
+dominio en HostGator.
+
+\section{Proceso de trabajo}
+El trabajo se organizó en cinco fases (Tabla~\ref{tab:fases}). Ambos integrantes trabajaron en ramas separadas del
+mismo repositorio y se integraron mediante \emph{merge} con revisión de pruebas en integración continua.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{50mm} >{\raggedright\arraybackslash}p{27mm} X}
+\toprule
+\textbf{Fase} & \textbf{Periodo} & \textbf{Principales productos}\\\midrule
+1. Diagnóstico del sistema existente & 4–25 sep & Plan de trabajo, propuesta X.509/mTLS, análisis de arquitectura y alcance del cifrado.\\
+2. Investigación de estándares & 28 sep–9 oct & Prueba de dos tablas (candidatos y procesados), elección de AES-256-GCM, usos de la YubiKey, definición de estadísticas.\\
+3. Pruebas de concepto & 13–23 oct & Llaves por nivel y por dominio, cifrado de sobre, atribución por departamento, tablero y datos sintéticos, endurecimiento.\\
+4. Esquema de llaves & 3–20 nov & Propuestas de custodia, llaves por usuario, accesos firmados, ARCO, egresos, bitácora de llaves, prueba del flujo completo.\\
+5. Cierre e integración & 20–29 nov & CSV y trazabilidad verificable, registro sin llaves para voluntarios, anonimización ARCO, integración final.\\
+\bottomrule
+\end{tabularx}
+\caption{Fases del proyecto \propia.}
+\label{tab:fases}
+\end{table}
+
+% ===========================================================================
+\chapter{Resultados}\label{cap:resultados}
+
+\section{BackEnd}
+\begin{itemize}
+\item Los payloads de registros y solicitudes ARCO se guardan como sobres \texttt{\{v, alg, kek, wk, ct\}}; con el
+cifrado activo y \texttt{WRITE\_PLAINTEXT=false}, la base de datos no contiene datos personales en claro.
+\item Un usuario sin llaves desbloqueadas recibe \texttt{423 registry\_keys\_locked} al intentar leer; un sobre movido a
+otro registro o alterado no se descifra.
+\item El comando \texttt{registry:keys-trace} verifica, sin confiar solo en la bitácora, que la llave pública
+configurada coincide con la generada, que cada huella se deriva de sus llaves, que cada sobre usa una llave efímera
+distinta (un Diffie-Hellman por sobre) y que cada acceso tiene una firma Ed25519 válida.
+\item 49 archivos de pruebas (unitarias y de funcionalidad) cubren autenticación, roles, documentos, registro, ARCO,
+estadísticas, egresos, cifrado, llaves y trazabilidad.
+\end{itemize}
+
+\section{FrontEnd}
+\begin{itemize}
+\item Interfaz bilingüe por rol: cada persona ve solo los módulos de su rol, y los módulos de migrantes exigen haber
+completado la inscripción de seguridad.
+\item El tablero de estadísticas filtra por fecha de atención, rango de edad y estancia, y exporta CSV en bloques de
+columnas.
+\item Los paneles de acceso temporal muestran la huella de sesión del operador y obligan al coordinador a capturar la
+huella que le leyeron antes de conceder.
+\item 19 archivos de pruebas con Vitest y Testing Library; verificación visual con Playwright.
+\end{itemize}
+
+\section{Solución completa}
+La versión final (\emph{commit} \texttt{13c3ddf}) integra ambas ramas de trabajo y pasa los dos trabajos de
+integración continua: Backend (PHP 8.3 y MySQL 5.7.44) y Frontend (Node 24)\footnote{\url{\CIRun}}. Se verificó en
+entorno local el flujo completo: un voluntario registra, un no coordinador pide acceso y revisa, un coordinador
+concede, aprueba con llave física, registra el egreso y consulta las estadísticas; todo queda en la bitácora.
+
+\section{Casos de uso y tabla de validaciones}
+La Tabla~\ref{tab:validaciones} relaciona cada caso de uso con la prueba automatizada que lo valida. Los enlaces de la
+columna \emph{Evidencias} apuntan a las pruebas en el repositorio.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{5mm} >{\raggedright\arraybackslash}p{43mm} >{\raggedright\arraybackslash}p{47mm} >{\raggedright\arraybackslash}p{48mm}}
+\caption{Casos de uso y validaciones \propia.}\label{tab:validaciones}\\
+\toprule
+\textbf{\#} & \textbf{Caso de uso} & \textbf{Resultado esperado} & \textbf{Evidencias}\\\midrule
+\endfirsthead
+\toprule
+\textbf{\#} & \textbf{Caso de uso} & \textbf{Resultado esperado} & \textbf{Evidencias}\\\midrule
+\endhead
+1 & Cifrar y descifrar un payload & Ida y vuelta correcta; sobre alterado o movido falla & \ev{API/tests/Unit/EnvelopeCipherTest.php}{EnvelopeCipherTest}\\
+2 & Envolver la DEK con llave pública & Solo abre con la privada del dominio; sin ella, 423 & \ev{API/tests/Unit/PublicKeyKekProviderTest.php}{PublicKeyKekProviderTest}\\
+3 & Guardar registro cifrado & La columna en claro no contiene datos; lectura con llaves & \ev{API/tests/Feature/Api/Registry/EncryptedPayloadStorageTest.php}{EncryptedPayloadStorageTest}\\
+4 & Archivo de llave personal & Solo abre con su contraseña; huella corta legible; la entrega abre solo para su usuario & \ev{API/tests/Unit/KeyFileTest.php}{KeyFileTest}\\
+5 & Acceso temporal firmado & Firma válida abre solo ese registro; alterada o vencida no & \ev{API/tests/Unit/AccessGrantCryptoTest.php}{AccessGrantCryptoTest}\\
+6 & Bitácora de llaves & Cada comando y desbloqueo queda registrado & \ev{API/tests/Feature/Registry/RegistryKeyAuditTest.php}{RegistryKeyAuditTest}\\
+7 & Trazabilidad verificable & \texttt{keys-trace} detecta sobres copiados y firmas inválidas & \ev{API/tests/Feature/Registry/RegistryKeysTraceTest.php}{RegistryKeysTraceTest}\\
+8 & Revisión y aprobación & Solo los roles correctos deciden; con llave física & \ev{API/tests/Feature/Api/Registry/MigrantRegistryDecisionTest.php}{MigrantRegistryDecisionTest}\\
+9 & Validación del cuestionario & Exige campos oficiales; rechaza nombres o grupo de edad inconsistentes & \ev{API/tests/Feature/Api/Registry/MigrantRegistryPayloadValidationTest.php}{PayloadValidationTest}\\
+10 & Solicitud ARCO & Flujo completo; la cancelación anonimiza & \ev{API/tests/Feature/Api/Registry/MigrantArcoWorkflowTest.php}{MigrantArcoWorkflowTest}\\
+11 & Egreso del albergue & Fecha válida y motivo obligatorio; deshacer & \ev{API/tests/Feature/Api/Registry/MigrantRegistryExitApiTest.php}{MigrantRegistryExitApiTest}\\
+12 & Estadísticas y CSV & Solo aprobados; filtros; CSV por bloques & \ev{API/tests/Feature/Api/Registry/MigrantRegistryStatisticsApiTest.php}{StatisticsApiTest}\\
+13 & Inicio de sesión endurecido & Bloqueo tras cinco intentos fallidos; un código TOTP no se reutiliza; cabeceras de seguridad & \ev{API/tests/Feature/Api/Auth/LoginHardeningTest.php}{LoginHardeningTest}\\
+14 & Inscripción TOTP & Código válido activa el factor & \ev{API/tests/Feature/Api/Auth/TotpEnrollmentTest.php}{TotpEnrollmentTest}\\
+15 & Llave física WebAuthn & Registro e inicio de sesión con aserción válida & \ev{API/tests/Feature/Api/Auth/WebauthnLoginTest.php}{WebauthnLoginTest}\\
+16 & Control por rol & Rutas restringidas devuelven 403 & \ev{API/tests/Feature/Api/Auth/RequireRoleTest.php}{RequireRoleTest}\\
+17 & Departamento declarado & Escritura sin departamento válido se rechaza & \ev{API/tests/Feature/Api/Auth/ActingDepartmentTest.php}{ActingDepartmentTest}\\
+18 & Invitaciones & Verificación fuera de banda antes de emitir enlace & \ev{API/tests/Feature/Api/Admin/AccountInviteApiTest.php}{AccountInviteApiTest}\\
+19 & Bitácora de auditoría & Eventos filtrables, solo administradores & \ev{API/tests/Feature/Api/Audit/AuditEventApiTest.php}{AuditEventApiTest}\\
+20 & Paneles de acceso (web) & Huella visible; conceder exige huella & \ev{Web/src/components/registry/AccessPanels.test.tsx}{AccessPanels.test}\\
+21 & Desbloqueo de llaves (web) & Estadísticas piden llaves y muestran su estado & \ev{Web/src/pages/registry/MigrantStatisticsKeys.test.tsx}{StatisticsKeys.test}\\
+22 & Rutas por rol (web) & Cada rol ve solo sus módulos & \ev{Web/src/config/appRoutes.test.ts}{appRoutes.test}\\
+23 & Ejecución completa en CI & Backend y Frontend en verde & \href{\CIRun}{Ejecución de CI}\\
+\bottomrule
+\end{longtable}
+
+% ===========================================================================
+\chapter{Conclusiones y trabajo futuro}\label{cap:conclusiones}
+
+El proyecto mostró que la pregunta decisiva en un sistema que protege datos sensibles no es el algoritmo, sino la
+custodia de las llaves. Con una llave simétrica en el servidor, el cifrado solo protegía contra el robo de la base de
+datos; con llaves públicas por dominio y llaves privadas fuera del servidor, también protege contra el compromiso del
+servidor en reposo, y cada lectura queda ligada a una persona que posee una llave. Los conceptos del bloque se usan
+directamente: acuerdo de llaves Diffie-Hellman sobre Curve25519 para envolver llaves, firmas Ed25519 para hacer
+verificables los accesos, cifrado autenticado con AES-GCM y derivación de llaves con Argon2id.
+
+También aprendimos que la usabilidad es parte de la seguridad: la confirmación de huellas en voz alta, los accesos
+temporales a un solo registro y los manuales por rol buscan que el personal del albergue siga el procedimiento seguro
+porque es el más simple.
+
+\textbf{Trabajo futuro.}
+\begin{itemize}
+\item Cifrar con el mismo modelo los archivos adjuntos, el PDF del registro y las exportaciones.
+\item Descifrar en el navegador, para que ni un servidor comprometido en vivo pueda usar las llaves de sesión.
+\item Flujo reforzado para crear, recuperar y suspender cuentas de administrador.
+\item Despliegue productivo con ceremonia de llaves (dos YubiKeys) y activación del cifrado por etapas.
+\item Adoptar AWS KMS o una autoridad certificadora X.509 si la organización crece.
+\end{itemize}
+
+% ===========================================================================
+\chapter*{Referencias}
+\addcontentsline{toc}{chapter}{Referencias}
+\small
+\setlength{\parskip}{4pt}
+
+Barker, E. (2020). \emph{Recommendation for key management: Part 1 – General} (NIST Special Publication 800-57 Part 1,
+Rev.~5). National Institute of Standards and Technology. \url{https://doi.org/10.6028/NIST.SP.800-57pt1r5}
+
+Bernstein, D. J. (2006). Curve25519: New Diffie-Hellman speed records. En M. Yung, Y. Dodis, A. Kiayias y T. Malkin
+(Eds.), \emph{Public Key Cryptography – PKC 2006} (pp. 207–228). Springer.
+
+Bernstein, D. J., Duif, N., Lange, T., Schwabe, P. y Yang, B.-Y. (2012). High-speed high-security signatures.
+\emph{Journal of Cryptographic Engineering, 2}(2), 77–89.
+
+Biryukov, A., Dinu, D. y Khovratovich, D. (2016). Argon2: New generation of memory-hard functions for password hashing
+and other applications. En \emph{2016 IEEE European Symposium on Security and Privacy} (pp. 292–302). IEEE.
+
+Cámara de Diputados del H. Congreso de la Unión. (2025). \emph{Ley Federal de Protección de Datos Personales en
+Posesión de los Particulares}. Diario Oficial de la Federación, 20 de marzo de 2025.
+
+Denis, F. (2024). \emph{The Sodium cryptography library} [Documentación]. \url{https://doc.libsodium.org}
+
+Diffie, W. y Hellman, M. (1976). New directions in cryptography. \emph{IEEE Transactions on Information Theory,
+22}(6), 644–654.
+
+Dworkin, M. (2007). \emph{Recommendation for block cipher modes of operation: Galois/Counter Mode (GCM) and GMAC}
+(NIST Special Publication 800-38D). National Institute of Standards and Technology.
+
+Legrandin. (2024). \emph{PyCryptodome documentation} [Documentación]. \url{https://www.pycryptodome.org}
+
+M'Raihi, D., Machani, S., Pei, M. y Rydell, J. (2011). \emph{TOTP: Time-based one-time password algorithm} (RFC 6238).
+Internet Engineering Task Force.
+
+Ramió Aguirre, J. (2006). \emph{Libro electrónico de seguridad informática y criptografía. Versión 4.1}: Capítulo 1.
+Presentación del libro electrónico.
+
+Rivest, R. L., Shamir, A. y Adleman, L. (1978). A method for obtaining digital signatures and public-key
+cryptosystems. \emph{Communications of the ACM, 21}(2), 120–126.
+
+Servicio de Administración Tributaria. (s.\,f.). \emph{e.firma}. Gobierno de México.
+
+Shamir, A. (1979). How to share a secret. \emph{Communications of the ACM, 22}(11), 612–613.
+
+Valsorda, F. (2019). \emph{age: A simple, modern and secure file encryption format (v1)}.
+\url{https://age-encryption.org/v1}
+
+W3C. (2021). \emph{Web Authentication: An API for accessing public key credentials, Level 2} [Recomendación W3C].
+\url{https://www.w3.org/TR/webauthn-2/}
+
+% ===========================================================================
+\normalsize
+\setlength{\parskip}{5pt}
+\appendix
+\chapter{Anexos}
+
+\section{Flujo de estados de un registro}
+\begin{figure}[H]
+\centering
+\resizebox{0.95\linewidth}{!}{\DiagramaFlujo}
+\caption{Estados de un registro de migrante \propia.}
+\label{fig:flujo}
+\end{figure}
+
+\section{Ejemplo de sobre almacenado}
+\begin{lstlisting}[caption={Sobre guardado en \texttt{payload\_json\_enc}, valores abreviados \propia.}]
+{"v":1,"alg":"A256GCM","kek":"pk:proc-1",
+ "wk":"Hc2r...kQ==",   // 32 (llave efímera) + 64 (DEK + SHA-256 de la AAD) + 16 (tag) = 112 bytes
+ "ct":"q9Zt...8w=="}   // nonce de 12 bytes + texto cifrado + etiqueta de 16 bytes
+\end{lstlisting}
+
+\section{Primitivas criptográficas usadas}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{42mm} >{\raggedright\arraybackslash}p{50mm} X}
+\toprule
+\textbf{Uso} & \textbf{Primitiva} & \textbf{Biblioteca / función}\\\midrule
+Datos del registro & AES-256-GCM & OpenSSL (\texttt{openssl\_encrypt})\\
+Envolver DEK & X25519 efímero + XSalsa20-Poly1305 & libsodium \texttt{crypto\_box\_seal}\\
+Firmar accesos & Ed25519 & libsodium \texttt{crypto\_sign\_detached}\\
+Archivo de llave & Argon2id + XSalsa20-Poly1305 & \texttt{crypto\_pwhash}, \texttt{crypto\_secretbox}\\
+Huella de llave & BLAKE2b (12 hex) & \texttt{crypto\_generichash}\\
+Llaves de dominio en reposo & X25519 (age) con YubiKey & \texttt{age}, \texttt{age-plugin-yubikey}\\
+Segundo factor & TOTP HMAC-SHA1, 30 s & \texttt{TotpService}\\
+Llave física & WebAuthn ES256 / RS256 & \texttt{WebauthnVerificationService}\\
+Paquete de verificación & RSA-SHA256 & OpenSSL\\
+Sesión y motivo de egreso & AES-256-CBC + HMAC & Laravel \texttt{APP\_KEY}\\
+\bottomrule
+\end{tabularx}
+\caption{Primitivas criptográficas por uso \propia.}
+\end{table}
+
+\section{Documentación complementaria}
+El repositorio incluye el \emph{Manual de desarrollo}, el \emph{Reporte ejecutivo}, la documentación de la interfaz
+(SDK), nueve manuales de usuario por rol en \texttt{docs/manuales/} y la documentación de operación en
+\texttt{API/docs/}.
+\end{document}

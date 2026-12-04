@@ -1,3 +1,11 @@
+/**
+ * Hand-rolled routing table (the app uses no router library).
+ *
+ * Each entry describes one screen: its path, the session module that must be enabled for it, and the roles
+ * allowed to see it. The menu and the route guard both read APP_ROUTE_CONFIG, so adding a screen means adding
+ * an entry here. The API enforces the same roles again; hiding a route here is a usability measure, not a
+ * security control.
+ */
 import { translate as t } from '../lib/i18n'
 import type {
   AuthenticatedUser,
@@ -24,6 +32,10 @@ export const FORBIDDEN_PATH = '/403'
 
 export type AppWorkspace = 'internal' | 'migrant'
 
+/**
+ * One screen of the app. `requiredModule` must be enabled in the user's session capabilities;
+ * `allowedRoles` (if set) limits it to those roles; `enabled: false` hides features turned off by flags.
+ */
 export type AppRouteConfig = {
   copy: string
   kicker: string

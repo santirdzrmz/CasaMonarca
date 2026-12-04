@@ -1,0 +1,67 @@
+===============================================================================
+ CHANGELOG
+ Sistema de registro y estadísticas de usuarios en Casa Monarca
+ Formato basado en "Keep a Changelog"; versiones con versionado semántico.
+===============================================================================
+
+[1.0.0] - 2026-12-04  Entrega final
+-------------------------------------------------------------------------------
+Agregado
+  - Registro de egreso del albergue (fecha y motivo cifrado) y filtros de
+    estadísticas por estancia y por edad exacta.
+  - Exportación CSV de estadísticas en bloques de columnas lado a lado.
+  - Comando registry:keys-trace: verifica la coherencia de llaves públicas,
+    sobres cifrados y accesos temporales.
+  - Historial de todas las llaves públicas del registro y eventos de bitácora
+    para cada cambio de llave.
+  - Documentación: manuales de usuario por rol (docs/manuales), reporte
+    técnico, reporte ejecutivo, manual de desarrollo y documentación del SDK
+    (entregables/), README.txt, TODO.txt, CHANGELOG.txt y AUTHORS.txt.
+Cambiado
+  - Las correcciones de registros aprobados solo las aplican coordinación y
+    administración.
+  - La cancelación ARCO anonimiza el registro en lugar de borrarlo.
+Corregido
+  - Un voluntario puede registrar sin tener llaves; el payload oculto se
+    devuelve como objeto vacío.
+
+[0.3.0] - 2026-11-13  Llaves por usuario
+-------------------------------------------------------------------------------
+Agregado
+  - Llaves por usuario (PublicKeyKekProvider): dominios "cand" y "proc" con
+    llaves públicas X25519 en el servidor y privadas fuera de él.
+  - Archivo de llave personal (KeyFile: X25519 + Ed25519, Argon2id).
+  - Desbloqueo por sesión (POST /registry/keys/unlock) y accesos temporales
+    firmados para operadores (/registry/access/*).
+  - Comandos registry:keys-init, keys-enroll, keys-grant, keys-revoke,
+    keys-rewrap, demo-setup y demo-totp.
+  - Estadística "Servicios solicitados" por área (Humanitaria, Legal,
+    Psicosocial) y por mes.
+Eliminado
+  - Modo de llave maestra simétrica en archivo (FileKekProvider,
+    RoutingKekProvider, registry:kek-generate) y las variables
+    REGISTRY_KEK_ID, REGISTRY_KEY_DIRECTORY y REGISTRY_ENCRYPTION_MODE.
+
+[0.2.0] - 2026-10-23  Cifrado, atribución y estadísticas
+-------------------------------------------------------------------------------
+Agregado
+  - Cifrado de sobre de los payloads del registro y de ARCO (AES-256-GCM con
+    AAD casamonarca|env|tabla|id|propósito|v1); lectura que falla cerrada.
+  - Comando registry:encrypt-backfill para cifrar registros existentes.
+  - Atribución por departamento: cabecera X-Acting-Department obligatoria.
+  - Tablero de estadísticas del registro.
+  - Comando registry:synthetic para datos sintéticos reproducibles.
+Seguridad
+  - Endurecimiento del inicio de sesión, cabeceras de respuesta y
+    configuración de ejecución; dependencias actualizadas por alertas.
+
+[0.1.0] - 2026-08-30  Sistema base (equipo 601, repositorio original)
+-------------------------------------------------------------------------------
+Agregado
+  - Monorepo API (Laravel) + Web (React) y entorno Docker de desarrollo.
+  - Registro de migrantes con revisión, aprobación, aprobación masiva y
+    correcciones; firma de decisiones con WebAuthn.
+  - Solicitudes ARCO, documentos de soporte con políticas de firma y
+    verificación de PDF respaldada por CURP.
+  - Interfaz bilingüe, respaldos cifrados de la base de datos e integración
+    continua con GitHub Actions.

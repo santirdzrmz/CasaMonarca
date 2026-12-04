@@ -1,0 +1,30 @@
+% Portada común. Antes de \input{portada} define \TipoDocumento (p. ej. "Reporte técnico").
+\begin{titlepage}
+\thispagestyle{empty}
+\centering
+\includegraphics[width=30mm]{../comun/escudo.png}\par\vspace{6mm}
+{\Large\bfseries \Instituto\par}\vspace{3mm}
+{\large \Escuela\par}\vspace{1mm}
+{\large \Carrera\par}\vspace{1mm}
+{\normalsize\color{grisTexto} \Bloque\par}
+\vspace{14mm}
+{\color{azulTec}\rule{0.7\linewidth}{1pt}\par}\vspace{4mm}
+{\normalsize\scshape \TipoDocumento\par}\vspace{2mm}
+{\LARGE\bfseries\color{azulTec} \Proyecto\par}\vspace{4mm}
+{\color{azulTec}\rule{0.7\linewidth}{1pt}\par}
+\vspace{14mm}
+{\normalsize\bfseries Estudiantes\par}\vspace{2mm}
+\begin{tabular}{ll}
+\IntegranteA & \MatriculaA \\
+\IntegranteB & \MatriculaB \\
+\end{tabular}\par\vspace{3mm}
+\Equipo\ \textbullet\ \Grupo\par
+\vspace{8mm}
+{\normalsize\bfseries Profesores\par}\vspace{1mm}
+\Profesores\par
+\vspace{6mm}
+{\normalsize\bfseries Socio formador\par}\vspace{1mm}
+\SocioFormador\par
+\vfill
+\LugarFecha\par
+\end{titlepage}

@@ -1,0 +1,717 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Manual de desarrollo}
+\input{../comun/datos}
+\input{../comun/estilo}
+\input{../comun/diagramas}
+\newcommand{\ep}[2]{\texttt{#1} & \texttt{#2}}
+
+\begin{document}
+\input{../comun/portada}
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+% ===========================================================================
+\chapter{Descripción general}
+
+\section{Propósito del sistema}
+El sistema es un \emph{gestor de identidades} y de registros para Casa Monarca. Sirve para tres cosas:
+\begin{enumerate}
+\item \textbf{Identidad del personal.} Cada persona tiene una cuenta individual con rol, departamento, segundo factor
+(TOTP) y, para coordinación y administración, llave física WebAuthn. Las acciones sensibles se firman con esa llave.
+\item \textbf{Registro protegido de personas migrantes.} Sustituye al formulario de Google Forms. Los registros se
+cifran con llaves públicas: el servidor puede guardarlos pero solo quien tiene la llave privada puede leerlos.
+\item \textbf{Información para la operación.} Estadísticas agregadas, egresos y atención de derechos ARCO, con una
+bitácora de auditoría de solo anexar.
+\end{enumerate}
+
+\section{Alcance}
+\textbf{Qué hace:} registro, revisión, aprobación y edición de registros; egresos del albergue; estadísticas y CSV;
+solicitudes ARCO; documentos con firma y paquete de verificación; invitaciones y gestión de cuentas; atribución por
+departamento; bitácora; administración de llaves por consola.
+
+\textbf{Límites:} los archivos adjuntos, el PDF del registro y las exportaciones aún no usan el modelo de llaves; el
+descifrado ocurre en el servidor durante la sesión; no hay flujo para crear o recuperar administradores desde la web;
+no hay aplicación móvil ni integración con otros sistemas.
+
+\section{Casos de uso principales}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{38mm} >{\raggedright\arraybackslash}p{30mm} X}
+\toprule
+\textbf{Caso de uso} & \textbf{Actor} & \textbf{Descripción}\\\midrule
+Capturar registro & Voluntario y superiores & Llena el cuestionario; se guarda cifrado con la llave de candidatos.\\
+Revisar registro & No coordinador & Con acceso temporal, envía a aprobación o pide correcciones (firma con llave).\\
+Aprobar o rechazar & Coordinador, admin & Decisión con llave física; al aprobar se re-sella con la llave de procesados.\\
+Pedir acceso temporal & No coordinador & Solicita leer un registro; el coordinador lo concede tras confirmar la huella.\\
+Registrar egreso & Coordinador, admin & Fecha y motivo (cifrado con \texttt{APP\_KEY}).\\
+Consultar estadísticas & Coordinador, admin & Tablero filtrable y CSV; requiere llaves desbloqueadas.\\
+Solicitud ARCO & No coordinador y superiores & Inicia, decide o escala; la cancelación anonimiza.\\
+Invitar personal & Coordinador, admin & Borrador → verificación fuera de banda → enlace de un solo uso.\\
+Custodiar llaves & Administrador & Comandos \texttt{registry:keys-*} desde su computadora.\\
+\bottomrule
+\end{tabularx}
+\caption{Casos de uso principales \propia.}
+\end{table}
+
+% ===========================================================================
+\chapter{Arquitectura del sistema}
+
+\section{Tipo de arquitectura}
+Cliente-servidor en tres capas: una aplicación de página única (SPA) en React consume una API REST en Laravel, que
+persiste en MySQL. Dentro de la API se sigue una arquitectura por capas: \emph{rutas y middleware} (autorización),
+\emph{controladores} delgados (un controlador por acción en las operaciones con reto), \emph{servicios} con la lógica
+de negocio y \emph{modelos} Eloquent con \emph{casts} que cifran de forma transparente.
+
+\section{Componentes principales}
+\begin{itemize}
+\item \textbf{Web (React)}: páginas por módulo, componentes reutilizables y bibliotecas en \texttt{src/lib} para llamar a
+la API, WebAuthn, CURP, departamentos y verificación local de documentos.
+\item \textbf{API (Laravel)}: autenticación, autorización por rol y departamento, servicios de registro, ARCO,
+documentos, estadísticas, auditoría y la capa de cifrado.
+\item \textbf{Capa de cifrado}: \texttt{EnvelopeCipher}, proveedores de llaves (\texttt{KekProvider}), anillos de llaves por
+petición (\texttt{KeyRing}, \texttt{DekRing}) y servicios de llaves de usuario y de sesión.
+\item \textbf{Consola}: comandos Artisan para llaves, cifrado retroactivo, datos sintéticos y mantenimiento.
+\item \textbf{Base de datos}: MySQL 5.7; los payloads sensibles se guardan como sobres JSON en columnas \texttt{*\_enc}.
+\end{itemize}
+
+\section{Diagrama general}
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaArquitectura}
+\caption{Arquitectura general \propia.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{\DiagramaSobre}
+\caption{Cifrado de sobre de cada registro \propia.}
+\end{figure}
+
+% ===========================================================================
+\chapter{Stack tecnológico}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{30mm} >{\raggedright\arraybackslash}p{45mm} X}
+\toprule
+\textbf{Capa} & \textbf{Tecnología} & \textbf{Uso}\\\midrule
+Lenguajes & PHP 8.3, TypeScript 5.9, SQL, Bash & API, interfaz, migraciones, scripts de despliegue\\
+Framework backend & Laravel 13 & Rutas, middleware, Eloquent, colas, caché, pruebas\\
+Framework frontend & React 19, Vite 8 & SPA y empaquetado\\
+Base de datos & MySQL 5.7.44 & Misma versión que el servidor de HostGator\\
+Criptografía & libsodium (ext. de PHP), OpenSSL & X25519, Ed25519, Argon2id, BLAKE2b, AES-256-GCM\\
+PDF & dompdf 3, FPDF/FPDI & PDF del registro y documentos firmados\\
+Frontend & qrcode & Código QR para inscribir TOTP\\
+Pruebas & PHPUnit, Vitest, Testing Library, Playwright & Unitarias, de funcionalidad y visuales\\
+Calidad & Laravel Pint, ESLint, TypeScript & Formato y tipos\\
+Herramientas & Docker Compose, GitHub Actions, \texttt{age} & Entorno local, CI, llaves y respaldos\\
+\bottomrule
+\end{tabularx}
+\caption{Stack tecnológico \propia.}
+\end{table}
+
+\textbf{Bibliotecas criptográficas.} No se agregó ninguna dependencia criptográfica de terceros: libsodium y OpenSSL
+vienen con PHP 8.3. En el navegador se usa la API nativa de WebAuthn y Web Crypto (para verificar documentos).
+
+% ===========================================================================
+\chapter{Estructura del proyecto}
+
+\section{Organización de carpetas}
+\begin{lstlisting}[caption={Árbol principal del repositorio \propia.}]
+CasaMonarca/
+|-- API/                          Laravel 13 (PHP 8.3)
+|   |-- app/
+|   |   |-- Console/Commands/     registry:keys-*, encrypt-backfill, synthetic...
+|   |   |-- Http/Controllers/     un controlador por acción (options/verify)
+|   |   |-- Http/Middleware/      requireRole, requireDepartment, LoadRegistryKeys...
+|   |   |-- Models/               Eloquent + Casts/EncryptedPayload
+|   |   |-- Services/             Admin, Audit, Auth, Documents, Registry, Security/Encryption
+|   |   `-- Support/              utilidades (CURP, cuestionario...)
+|   |-- config/                   registry_encryption.php, registry_visibility.php, features.php, ...
+|   |-- database/migrations/      35 migraciones
+|   |-- docs/                     arquitectura, autorización y operación
+|   |-- routes/api.php            todas las rutas de la API
+|   |-- scripts/                  respaldo cifrado de BD, despliegue
+|   `-- tests/                    Feature/ y Unit/ (49 archivos)
+|-- Web/                          React 19 + Vite + TypeScript
+|   `-- src/
+|       |-- components/           arco/, auth/, charts/, documents/, registry/, ui/
+|       |-- config/appRoutes.ts   rutas, módulos y roles
+|       |-- lib/                  cliente API, WebAuthn, i18n, llaves, accesos
+|       `-- pages/                páginas por módulo (registry/ para migrantes)
+|-- docs/manuales/                manuales de usuario por rol (Markdown y PDF)
+|-- entregables/                  reportes y documentación en LaTeX
+|-- scripts/                      dev-init.sh, deploy-staging-*.sh
+|-- compose.yaml                  entorno Docker de desarrollo
+`-- .github/workflows/ci.yaml     integración continua
+\end{lstlisting}
+
+\section{Descripción de módulos}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{52mm} X}
+\toprule
+\textbf{Módulo} & \textbf{Responsabilidad}\\\midrule
+\texttt{Services/Auth} & Inicio de sesión, TOTP, WebAuthn, inscripción y capacidades por rol.\\
+\texttt{Services/Security} & Retos \emph{options → verify} y toda la capa de cifrado (\texttt{Encryption/}).\\
+\texttt{Services/Registry} & Registro, revisión, aprobación, egresos, ARCO, documentos, PDF, estadísticas, CSV y datos sintéticos.\\
+\texttt{Services/Documents} & Carga, versiones, firmas, políticas de firma y paquetes de verificación.\\
+\texttt{Services/Audit} & Escritura de eventos de auditoría de solo anexar.\\
+\texttt{Services/Admin} & Directorio de usuarios y asignación de departamentos.\\
+\texttt{Web/src/pages/registry} & Captura, registros actuales, revisión y aprobación, ARCO y estadísticas.\\
+\texttt{Web/src/components/registry} & Formulario, paneles de llaves y accesos, egreso, documentos, línea de tiempo.\\
+\texttt{Web/src/lib} & Cliente HTTP, i18n \texttt{t("en","es")}, WebAuthn, llaves y accesos del registro.\\
+\bottomrule
+\end{tabularx}
+\caption{Módulos principales \propia.}
+\end{table}
+
+% ===========================================================================
+\chapter{Configuración del entorno}
+
+\section{Requisitos}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{l >{\raggedright\arraybackslash}X l}
+\toprule
+\textbf{Herramienta} & \textbf{Versión} & \textbf{Para qué}\\\midrule
+Docker y Docker Compose & recientes & Entorno de desarrollo completo (recomendado)\\
+PHP & 8.3 con \texttt{sodium}, \texttt{openssl}, \texttt{pdo\_mysql}, \texttt{mbstring}, \texttt{gd}, \texttt{zip} & API sin Docker\\
+Composer & 2.x & Dependencias PHP\\
+Node.js y npm & 24 y 11 & Compilar y probar la interfaz\\
+MySQL & 5.7.44 & Base de datos (igual que producción)\\
+Git & 2.x & Control de versiones\\
+\texttt{age} y \texttt{age-plugin-yubikey} & 1.x & Solo para el administrador de llaves\\
+\bottomrule
+\end{tabularx}
+\caption{Requisitos del entorno \propia.}
+\end{table}
+
+\section{Variables de entorno}
+La API lee \texttt{API/.env} (plantilla en \texttt{API/.env.example}; Docker usa \texttt{API/.env.dev}). Las más
+importantes:
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{68mm} >{\raggedright\arraybackslash}p{88mm}}
+\caption{Variables de entorno de la API \propia.}\\
+\toprule
+\textbf{Variable} & \textbf{Descripción}\\\midrule\endfirsthead
+\toprule\textbf{Variable} & \textbf{Descripción}\\\midrule\endhead
+\texttt{APP\_KEY} & Llave de Laravel (\texttt{php artisan key:generate}); una distinta por entorno.\\
+\texttt{APP\_ENV}, \texttt{APP\_URL}, \texttt{APP\_DEBUG} & Entorno, URL pública y depuración (\texttt{false} en producción).\\
+\texttt{DB\_HOST} … \texttt{DB\_PASSWORD} & Conexión a MySQL.\\
+\texttt{LOCAL\_ADMIN\_EMAIL}, \texttt{LOCAL\_ADMIN\_PASSWORD} & Administrador inicial que crea el \emph{seeder} (solo \texttt{local}).\\
+\texttt{DEPARTMENT\_ATTRIBUTION\_ENFORCED} & Exige \texttt{X-Acting-Department} en cada escritura (\texttt{true}).\\
+\texttt{SESSION\_*} & Duración, dominio y cookies seguras de la sesión.\\
+\texttt{REGISTRY\_ENCRYPTION\_ENABLED} & Activa el cifrado de payloads.\\
+\texttt{REGISTRY\_ENCRYPTION\_WRITE\_PLAINTEXT} & Conserva la copia en claro durante la migración.\\
+\texttt{REGISTRY\_PK\_CAND\_ID}, \texttt{\_PUBLIC} & Id y llave pública del dominio de candidatos.\\
+\texttt{REGISTRY\_PK\_PROC\_ID}, \texttt{\_PUBLIC} & Id y llave pública del dominio de procesados.\\
+\texttt{REGISTRY\_SESSION\_KEY\_TTL} & Minutos que duran las llaves desbloqueadas (60).\\
+\texttt{REGISTRY\_OPERATOR\_SESSION\_TTL} & Vida de la llave de sesión del operador.\\
+\texttt{REGISTRY\_VISIBILITY\_ENFORCED} & Restringe qué ve cada rol en el registro.\\
+\texttt{FEATURE\_ARCO\_ENABLED}, \texttt{ARCO\_ENABLED\_TYPES} & Módulo ARCO y derechos habilitados.\\
+\texttt{FEATURE\_MIGRANT\_DOCUMENTS\_ENABLED} & Documentos de soporte por registro.\\
+\texttt{VERIFICATION\_PACKAGE\_SIGNING\_*} & Llave RSA con la que el servidor firma paquetes de verificación.\\
+\texttt{TEMPORARY\_DEV\_ADMIN\_INVITES} & Permite invitar administradores (\texttt{false} en producción).\\
+\bottomrule
+\end{longtable}
+
+La interfaz lee \texttt{Web/.env}, con las variables \texttt{VITE\_API\_BASE\_URL}, \texttt{API\_PROXY\_TARGET},
+\texttt{VITE\_ARCO\_ENABLED}, \texttt{VITE\_ARCO\_ENABLED\_TYPES} y \texttt{VITE\_MIGRANT\_DOCUMENTS\_ENABLED}.
+
+\section{Archivos de configuración}
+\begin{itemize}
+\item \texttt{API/config/registry\_encryption.php}: cifrado y llaves públicas de dominio.
+\item \texttt{API/config/registry\_visibility.php}: qué ve cada rol.
+\item \texttt{API/config/features.php}: módulos opcionales (ARCO, documentos).
+\item \texttt{API/config/departments.php}: catálogo de departamentos.
+\item \texttt{API/phpunit.xml}: entorno de pruebas (desactiva la atribución por departamento).
+\item \texttt{compose.yaml}: servicios \texttt{web} (5173), \texttt{api} (8080) y \texttt{db} (MySQL 5.7.44).
+\item \texttt{.github/workflows/ci.yaml}: trabajos Backend y Frontend.
+\end{itemize}
+
+% ===========================================================================
+\chapter{Instalación y ejecución}
+
+\section{Con Docker (recomendado)}
+\begin{lstlisting}[language=bash, caption={Levantar el entorno de desarrollo \propia.}]
+git clone https://github.com/santirdzrmz/CasaMonarca.git
+cd CasaMonarca
+./scripts/dev-init.sh     # docker compose up --build, composer install, migrate:fresh --seed
+# Web: http://localhost:5173    API: http://localhost:8080/api/health
+\end{lstlisting}
+El \emph{seeder} crea el administrador local con los datos de \texttt{API/.env.dev} y le asigna el departamento de
+Tecnologías de la información. Para generar datos de prueba: \texttt{php artisan registry:synthetic}.
+
+\section{Sin Docker}
+\begin{lstlisting}[language=bash, caption={Instalación manual \propia.}]
+cd API
+composer install
+cp .env.example .env && php artisan key:generate
+php artisan migrate --seed
+php artisan serve --port=8080
+cd ../Web
+npm install && cp .env.example .env
+npm run dev                # http://localhost:5173
+\end{lstlisting}
+
+\section{Comandos principales}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{70mm} X}
+\toprule
+\textbf{Comando} & \textbf{Para qué}\\\midrule
+\texttt{php artisan test} & Pruebas de la API\\
+\texttt{npm run lint \&\& npm run typecheck \&\& npm test} & Calidad y pruebas de la interfaz\\
+\texttt{npm run build} & Compilar la interfaz para producción\\
+\texttt{php artisan users:departments <email> [dept…]} & Ver o asignar departamentos\\
+\texttt{php artisan registry:synthetic} & Generar o borrar datos sintéticos\\
+\texttt{php artisan registry:keys-init} & Generar llaves de dominio\\
+\texttt{php artisan registry:keys-enroll <email>} & Crear archivo de llave personal\\
+\texttt{php artisan registry:keys-grant <email>} & Entregar llaves de dominio\\
+\texttt{php artisan registry:keys-trace} & Verificar la trazabilidad de llaves\\
+\texttt{php artisan registry:encrypt-backfill} & Cifrar registros existentes\\
+\texttt{php artisan security-challenges:expire} & Expirar retos vencidos\\
+\texttt{php artisan registry:migrant-drafts:purge} & Borrar borradores vencidos\\
+\bottomrule
+\end{tabularx}
+\caption{Comandos principales \propia.}
+\end{table}
+
+% ===========================================================================
+\chapter{Base de datos}
+
+\section{Modelo de datos}
+La base tiene 33 tablas en cuatro grupos. El diagrama entidad-relación completo está en
+\texttt{API/docs/architecture/database-schema.svg} (fuente Mermaid en \texttt{.mmd}).
+
+\section{Tablas principales}
+\begin{longtable}{>{\raggedright\arraybackslash}p{56mm} >{\raggedright\arraybackslash}p{100mm}}
+\caption{Tablas principales \propia.}\\
+\toprule
+\textbf{Tabla} & \textbf{Contenido}\\\midrule\endfirsthead
+\toprule\textbf{Tabla} & \textbf{Contenido}\\\midrule\endhead
+\multicolumn{2}{l}{\textit{Identidad y acceso}}\\
+\texttt{users} & Cuenta, rol, estado, secreto TOTP (cifrado), CURP, último acceso.\\
+\texttt{webauthn\_credentials} & Llaves físicas: id de credencial, llave pública, algoritmo, contador.\\
+\texttt{user\_departments} & Departamentos asignados a cada usuario.\\
+\texttt{account\_invites} & Invitaciones: rol, correo, verificación fuera de banda, enlace, canje.\\
+\texttt{security\_challenge\_intents} & Retos pendientes con el hash de la carga que se firmará.\\
+\texttt{user\_devices} & Dispositivos vistos por usuario (hash del identificador).\\
+\multicolumn{2}{l}{\textit{Registro de migrantes}}\\
+\texttt{migrant\_registry\_entries} & Registro: estado, \texttt{payload\_json\_enc}, \texttt{pending\_payload\_json\_enc}, egreso, autor.\\
+\texttt{migrant\_registry\_signatures} & Firmas WebAuthn de revisión y aprobación.\\
+\texttt{migrant\_registry\_status\_history} & Historial de estados con actor y motivo.\\
+\texttt{migrant\_registry\_documents} & Documentos de soporte por registro.\\
+\texttt{migrant\_arco\_requests} & Solicitudes ARCO (payload cifrado) y su estado.\\
+\texttt{migrant\_arco\_signatures}, \texttt{\_status\_history}, \texttt{\_artifacts} & Firmas, historial y expedientes de las solicitudes ARCO.\\
+\multicolumn{2}{l}{\textit{Llaves del registro}}\\
+\texttt{registry\_user\_keys} & Llave pública vigente (X25519 y Ed25519) y huella de cada usuario.\\
+\texttt{registry\_user\_key\_history} & Todas las llaves que ha tenido cada usuario y por qué dejaron de valer.\\
+\texttt{registry\_key\_grants} & Llaves privadas de dominio selladas para cada usuario, con vencimiento.\\
+\texttt{registry\_access\_sessions} & Llave pública de sesión (Ks) del operador y su huella.\\
+\texttt{registry\_access\_grants} & Accesos temporales: registro, DEK sellada, firma, vencimiento, estado.\\
+\multicolumn{2}{l}{\textit{Documentos y auditoría}}\\
+\texttt{documents}, \texttt{document\_revisions} & Documentos y sus versiones con hash.\\
+\texttt{document\_signatures}, \texttt{\_requirements} & Firmas por versión y firmantes requeridos.\\
+\texttt{audit\_events} & Bitácora de solo anexar: evento, actor, departamento, recurso, IP, metadatos.\\
+\bottomrule
+\end{longtable}
+
+\section{Relaciones}
+\begin{itemize}
+\item Un \texttt{user} tiene muchas \texttt{webauthn\_credentials}, \texttt{user\_departments}, una
+\texttt{registry\_user\_keys} vigente y muchas entradas en \texttt{registry\_user\_key\_history} y \texttt{registry\_key\_grants}.
+\item Un \texttt{migrant\_registry\_entry} pertenece a su autor (\texttt{users}) y tiene muchas firmas, cambios de estado,
+documentos, solicitudes ARCO y accesos temporales.
+\item Un \texttt{registry\_access\_grant} une a un operador, su \texttt{registry\_access\_session}, el registro o solicitud
+ARCO y el firmante.
+\item \texttt{audit\_events} referencia al actor y, de forma polimórfica, al recurso afectado.
+\end{itemize}
+
+% ===========================================================================
+\chapter{API e interfaces}
+
+Todas las rutas cuelgan de \texttt{/api}, responden JSON y, salvo las públicas, requieren sesión, cuenta activa e
+inscripción de seguridad completa. Las escrituras exigen la cabecera \texttt{X-Acting-Department}.
+
+\section{Endpoints}
+{\small\begin{longtable}{>{\raggedright\arraybackslash}p{22mm} >{\raggedright\arraybackslash}p{82mm} >{\raggedright\arraybackslash}p{47mm}}
+\caption{Endpoints principales de la API \propia.}\\
+\toprule
+\textbf{Método} & \textbf{Ruta} & \textbf{Descripción}\\\midrule\endfirsthead
+\toprule\textbf{Método} & \textbf{Ruta} & \textbf{Descripción}\\\midrule\endhead
+\multicolumn{3}{l}{\textit{Autenticación}}\\
+GET & \texttt{/health}, \texttt{/csrf-token} & Salud y token CSRF\\
+POST & \texttt{/login}, \texttt{/login/totp} & Contraseña y segundo factor\\
+POST & \texttt{/webauthn/login/options|verify} & Inicio con llave física\\
+POST & \texttt{/webauthn/register/options|verify} & Registrar llave física\\
+POST & \texttt{/totp/enroll/options|verify} & Inscribir TOTP\\
+GET/POST & \texttt{/invites/preview}, \texttt{/invites/redeem} & Ver y canjear invitación\\
+GET & \texttt{/me} & Usuario actual y capacidades\\
+\multicolumn{3}{l}{\textit{Registro de migrantes} (\texttt{/registry/migrants})}\\
+GET/POST & \texttt{/} & Listar y crear registros\\
+GET/PATCH & \texttt{/\{id\}} & Ver o proponer cambios\\
+GET/POST & \texttt{/drafts}, \texttt{/drafts/\{id\}/submit} & Borradores y envío\\
+GET & \texttt{/pending-review}, \texttt{/pending-approval} & Bandejas\\
+POST & \texttt{/\{id\}/review/options|verify|return} & Revisión con llave o devolución\\
+POST & \texttt{/\{id\}/approval/options|verify} & Aprobar o rechazar\\
+POST & \texttt{/bulk-approval/options|verify} & Aprobación masiva\\
+POST/DELETE & \texttt{/\{id\}/exit} & Registrar o deshacer egreso\\
+GET & \texttt{/statistics}, \texttt{/statistics/export} & Estadísticas y CSV\\
+\multicolumn{3}{l}{\textit{ARCO} (\texttt{/registry/migrants/arco})}\\
+GET & \texttt{/}, \texttt{/\{id\}} & Listar y ver solicitudes\\
+POST & \texttt{/create/options|verify} & Crear solicitud firmada\\
+POST & \texttt{/\{id\}/coordinator-decision/options|verify} & Decisión de coordinación\\
+POST & \texttt{/\{id\}/admin-decision/options|verify} & Decisión de administración\\
+GET & \texttt{/\{id\}/access-document} & Expediente de acceso\\
+\multicolumn{3}{l}{\textit{Llaves y accesos} (\texttt{/registry/keys}, \texttt{/registry/access})}\\
+GET & \texttt{/keys/status} & Dominios desbloqueados y tiempo restante\\
+POST/DELETE & \texttt{/keys/unlock} & Desbloquear o bloquear llaves\\
+GET & \texttt{/access/mine} & Llave de sesión y accesos del operador\\
+GET/POST & \texttt{/access/requests} & Listar o pedir accesos\\
+POST & \texttt{/access/requests/\{id\}/grant|deny|revoke} & Conceder, negar o revocar\\
+\multicolumn{3}{l}{\textit{Administración, documentos y auditoría}}\\
+GET & \texttt{/admin/users}, \texttt{/audit-events} & Directorio y bitácora\\
+POST & \texttt{/admin/users/\{id\}/role/…}, \texttt{…/status/…}, \texttt{…/recovery/…} (\texttt{options|verify}) & Rol, estado y recuperación\\
+PUT & \texttt{/admin/users/\{id\}/departments} & Departamentos\\
+GET/POST & \texttt{/admin/invites}, \texttt{…/verify-out-of-band}, \texttt{…/issue-link} & Invitaciones\\
+GET/POST & \texttt{/documents}, \texttt{/documents/\{id\}/sign/…} & Documentos y firmas\\
+GET & \texttt{/documents/\{id\}/verification-package} & Paquete de verificación\\
+\bottomrule
+\end{longtable}}
+
+\section{Métodos y parámetros relevantes}
+\begin{itemize}
+\item \texttt{GET /registry/migrants/statistics}: \texttt{from}, \texttt{to} (fecha de atención \texttt{YYYY-MM-DD}),
+\texttt{age\_min}, \texttt{age\_max} (0–120), \texttt{stay} (\texttt{in\_shelter} o \texttt{exited}).
+\item \texttt{POST /registry/migrants/\{id\}/exit}: \texttt{exited\_at} (no futura ni anterior a la atención) y
+\texttt{reason} (obligatorio).
+\item \texttt{POST /registry/keys/unlock}: \texttt{key\_file} (contenido del archivo de llave, leído en el navegador) y \texttt{passphrase}.
+\item \texttt{POST /registry/access/requests}: \texttt{resource} (\texttt{registry} o \texttt{arco}),
+\texttt{resource\_id}, \texttt{reason}.
+\item \texttt{POST /registry/access/requests/\{id\}/grant}: \texttt{fingerprint} leída por el operador y
+\texttt{minutes} (opcional, 5 a 480).
+\end{itemize}
+
+\section{Ejemplos de uso}
+\begin{lstlisting}[language=bash, caption={Consultar estadísticas con \texttt{curl} \propia.}]
+curl -b cookies.txt -H "Accept: application/json" \
+  "http://localhost:8080/api/registry/migrants/statistics?from=2026-09-01&to=2026-11-30&stay=in_shelter"
+# 423 {"code":"registry_keys_locked"} si las llaves no están desbloqueadas
+\end{lstlisting}
+
+\begin{lstlisting}[language=bash, caption={Operación con reto: pedir opciones y verificar \propia.}]
+# 1. El servidor guarda la intención y devuelve el reto WebAuthn
+POST /api/registry/migrants/42/approval/options   {"decision":"approve"}
+# 2. El navegador firma con navigator.credentials.get(); se envía la aserción
+POST /api/registry/migrants/42/approval/verify    {"intent":"...","credential":{...}}
+\end{lstlisting}
+
+% ===========================================================================
+\chapter{Flujos y lógica de negocio}
+
+\section{Procesos clave}
+\begin{figure}[H]
+\centering
+\resizebox{0.95\linewidth}{!}{\DiagramaFlujo}
+\caption{Estados de un registro \propia.}
+\end{figure}
+
+\begin{enumerate}
+\item \textbf{Registro.} Al crear o enviar, el payload se cifra con \texttt{pk:cand}. Al aprobar,
+\texttt{resealForKeyDomain} abre con la privada de candidatos y vuelve a sellar con \texttt{pk:proc}; requiere ambas
+llaves desbloqueadas.
+\item \textbf{Edición de un aprobado.} Los cambios se guardan cifrados en \texttt{pending\_payload\_json\_enc}; los datos
+vigentes no cambian hasta la aprobación final de la modificación.
+\item \textbf{Acceso temporal.} El operador abre sesión de acceso (se genera $K_s$), pide acceso, el coordinador
+confirma la huella y concede: la DEK del registro se sella para $K_s$ y la concesión se firma con Ed25519.
+\item \textbf{Desbloqueo.} El coordinador sube su archivo de llave y contraseña; el servidor abre sus entregas y guarda
+las llaves de dominio cifradas con \texttt{APP\_KEY} en caché, ligadas a la sesión, por 60 minutos.
+\item \textbf{ARCO.} Solicitud firmada → pendiente de coordinación → aprobada, rechazada o escalada a administración.
+La cancelación anonimiza el registro y conserva solo el mes de egreso.
+\end{enumerate}
+
+\section{Reglas importantes}
+\begin{itemize}
+\item Las lecturas cifradas \textbf{fallan cerradas}: nunca se usa texto plano como respaldo de un sobre que no abre.
+\item Solo coordinación y administración solicitan correcciones de registros aprobados y deciden aprobaciones.
+\item Ascender a coordinador exige que la persona ya tenga una llave física registrada.
+\item Los voluntarios no pueden leer registros después de enviarlos.
+\item Las estadísticas cuentan solo registros aprobados (y anonimizados por ARCO, como cifra).
+\item El motivo de egreso nunca se escribe en la bitácora; solo la fecha.
+\item Toda escritura registra el departamento declarado.
+\end{itemize}
+
+\section{Casos críticos}
+\begin{itemize}
+\item \textbf{Pérdida de llaves de dominio:} sin copia de \texttt{pk\_*.age} y sin YubiKey de respaldo los datos son
+irrecuperables.
+\item \textbf{Registro modificado durante un acceso:} se vuelve a cifrar con DEK nueva y la concesión deja de abrir;
+hay que pedir otra.
+\item \textbf{Huella que no coincide:} no se concede; indica posible sustitución de la llave de sesión.
+\item \textbf{Concurrencia:} si un registro cambió después de iniciar un reto (por ejemplo, una solicitud ARCO), la API responde 409 y la interfaz pide
+actualizar.
+\end{itemize}
+
+% ===========================================================================
+\chapter{Ejemplos de uso}
+
+\section{Casos típicos}
+\begin{enumerate}
+\item Un voluntario captura a una persona recién llegada y envía el registro.
+\item Un no coordinador pide acceso temporal, lo revisa y lo manda a aprobación tocando su llave.
+\item Un coordinador desbloquea sus llaves, aprueba, y al salir la persona registra su egreso.
+\item A fin de mes, coordinación exporta el CSV de estadísticas para el informe a donantes.
+\end{enumerate}
+
+\section{Integración básica}
+Para cifrar un nuevo campo sensible en un modelo se usa el \emph{trait} \texttt{HasEncryptedPayloads} y el
+\emph{cast} \texttt{EncryptedPayload}; el modelo lee y escribe arreglos como siempre y el sobre se maneja solo.
+
+\begin{lstlisting}[language=PHP2, caption={Cifrar una columna de un modelo \propia.}]
+class MigrantRegistryEntry extends Model
+{
+    use HasEncryptedPayloads;
+
+    protected function casts(): array
+    {
+        return ['payload_json' => EncryptedPayload::class.':registration_payload'];  // propósito ligado a la AAD
+    }
+}
+$entry->payload_json = ['questionnaire' => [...]];   // se guarda cifrado en payload_json_enc
+$entry->save();
+$entry->payload_json;                                 // descifra si hay llaves; si no, KeysLockedException (423)
+\end{lstlisting}
+
+\section{Ejecución de funciones clave}
+\begin{lstlisting}[language=PHP2, caption={Uso directo del cifrado de sobre (p. ej. en \texttt{tinker}) \propia.}]
+$cipher = app(EnvelopeCipher::class);
+$sobre  = $cipher->encrypt(['nombre' => 'Dato sintético'], 'migrant_registry_entries', 42, 'registry_payload');
+$datos  = $cipher->decrypt($sobre, 'migrant_registry_entries', 42, 'registry_payload'); // exige llaves desbloqueadas
+\end{lstlisting}
+
+% ===========================================================================
+\chapter{Manejo de errores}
+
+\section{Estrategia}
+La API responde JSON con un código HTTP y, cuando aplica, un \texttt{code} legible por la interfaz. Las fallas de
+cifrado nunca revelan detalles: un sobre alterado y una llave incorrecta producen el mismo error. La interfaz traduce
+cada código a un mensaje en español o inglés.
+
+\section{Mensajes comunes}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{14mm} >{\raggedright\arraybackslash}p{52mm} X}
+\toprule
+\textbf{HTTP} & \textbf{Código / causa} & \textbf{Qué hacer}\\\midrule
+401 & Sesión vencida & Iniciar sesión de nuevo.\\
+403 & Rol sin permiso o inscripción incompleta & Revisar rol; completar TOTP o llave física.\\
+409 & El recurso cambió o ya no admite la acción & Actualizar y repetir.\\
+419 & Token CSRF vencido & Recargar la página.\\
+422 & Validación (fechas, campos obligatorios, departamento) & Corregir los datos indicados.\\
+423 & \texttt{registry\_keys\_locked} & Desbloquear llaves o pedir acceso temporal.\\
+429 & Demasiados intentos & Esperar; el inicio de sesión se bloquea tras cinco fallas.\\
+\bottomrule
+\end{tabularx}
+\caption{Errores comunes \propia.}
+\end{table}
+
+\section{Registro (logs)}
+\begin{itemize}
+\item \textbf{Bitácora de auditoría} (\texttt{audit\_events}): eventos de negocio y seguridad, consultables en la web
+por administradores. Nunca guarda llaves privadas, contraseñas ni el texto de los motivos de egreso.
+\item \textbf{Log de Laravel} (\texttt{storage/logs/laravel.log}): errores de aplicación; en desarrollo,
+\texttt{php artisan pail} los muestra en vivo.
+\end{itemize}
+
+% ===========================================================================
+\chapter{Pruebas}
+
+\section{Tipos de pruebas}
+\begin{itemize}
+\item \textbf{Unitarias} (\texttt{API/tests/Unit}): criptografía (\texttt{EnvelopeCipherTest}, \texttt{KeyFileTest},
+\texttt{AccessGrantCryptoTest}, \texttt{PublicKeyKekProviderTest}), CURP, cuestionario y paquetes de verificación.
+\item \textbf{De funcionalidad} (\texttt{API/tests/Feature}): endpoints completos con base de datos MySQL real.
+\item \textbf{Frontend} (\texttt{*.test.tsx}): componentes y páginas con Vitest y Testing Library.
+\item \textbf{Visuales}: Playwright (\texttt{npm run qa:visual}), fuera de CI.
+\end{itemize}
+
+\section{Cómo ejecutarlas}
+\begin{lstlisting}[language=bash, caption={Ejecutar las pruebas \propia.}]
+# API (necesita la base casamonarca_api_test; ver API/.env.testing.example)
+cd API && composer validate --strict && php artisan test
+php artisan test --filter=EnvelopeCipherTest          # una sola clase
+# Web
+cd Web && npm ci && npm run lint && npm run typecheck && npm test && npm run build
+\end{lstlisting}
+En cada \emph{push} o \emph{pull request} a \texttt{main} o \texttt{staging}, GitHub Actions ejecuta los trabajos
+Backend (PHP 8.3, MySQL 5.7.44) y Frontend (Node 24).
+
+% ===========================================================================
+\chapter{Despliegue}
+
+\section{Cómo hacerlo (HostGator)}
+\begin{enumerate}
+\item Compilar la interfaz en una computadora local: \texttt{cd Web \&\& npm ci \&\& npm run build} (el servidor no
+tiene Node.js).
+\item Actualizar el código en el servidor con \texttt{scripts/deploy-staging-api.sh} (hace \texttt{git pull} por SSH y
+normaliza permisos) y publicar la interfaz con \texttt{scripts/deploy-staging-web.sh} (compila, empaqueta y sube con
+\texttt{scp}).
+\item En el servidor, dentro de \texttt{API/}:
+\begin{lstlisting}[language=bash]
+composer install --no-dev --optimize-autoloader
+php artisan optimize:clear && php artisan migrate --force
+php artisan config:cache && php artisan route:cache
+\end{lstlisting}
+\item Programar con cron de cPanel \texttt{php artisan schedule:run} cada minuto (purga diaria de borradores vencidos); opcionalmente \texttt{security-challenges:expire}.
+\item Activar el cifrado siguiendo el orden del manual de custodia de llaves: llaves públicas en \texttt{.env},
+copia en claro, \texttt{encrypt-backfill}, prueba de restauración y solo entonces \texttt{--purge-plaintext}.
+\end{enumerate}
+
+\section{Entornos}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{26mm} X}
+\toprule
+\textbf{Entorno} & \textbf{Características}\\\midrule
+Local & Docker Compose; \texttt{API/.env.dev} con valores públicos de desarrollo; llaves \texttt{--plain} permitidas.\\
+Pruebas (CI) & GitHub Actions con MySQL 5.7.44; atribución por departamento desactivada.\\
+Staging & Servidor de pruebas con despliegue por SSH; rama de integración.\\
+Producción & HostGator compartido (AlmaLinux, Apache con cPanel, PHP 8.3, MySQL 5.7, HTTPS con Let's Encrypt).\\
+\bottomrule
+\end{tabularx}
+\caption{Entornos \propia.}
+\end{table}
+
+\section{Consideraciones}
+\begin{itemize}
+\item \texttt{APP\_DEBUG=false}, \texttt{SESSION\_SECURE\_COOKIE=true} y \texttt{TRUSTED\_HOSTS} configurados.
+\item \texttt{.env} con permisos 600 y fuera de la raíz pública; \texttt{storage/app/private} no accesible por web.
+\item Las llaves privadas de dominio nunca se copian al servidor.
+\item Respaldar la base con \texttt{API/scripts/backup-database-encrypted.sh} (cifrado con \texttt{age}).
+\end{itemize}
+
+% ===========================================================================
+\chapter{Seguridad}
+
+\section{Autenticación}
+Contraseña (bcrypt) más un segundo factor: TOTP o llave física WebAuthn (ES256 o RS256). Coordinación y
+administración requieren llave física. Las cuentas se crean solo por invitación verificada fuera de banda. El inicio de
+sesión se bloquea tras cinco fallas y un código TOTP no se acepta dos veces. Las acciones sensibles (decisiones,
+cambios de rol, recuperación, descargas protegidas) exigen una aserción WebAuthn fresca sobre el hash de la carga.
+
+\section{Manejo de datos sensibles}
+\begin{itemize}
+\item Registros y solicitudes ARCO: cifrado de sobre con llaves públicas por dominio (capítulo 2).
+\item Secretos TOTP, motivo de egreso y llaves de sesión: cifrados con \texttt{APP\_KEY}.
+\item Llaves en memoria: se borran con \texttt{sodium\_memzero} al terminar cada petición.
+\item CSV: solo cifras agregadas, con protección contra inyección de fórmulas.
+\item Datos de prueba: solo sintéticos (\texttt{registry:synthetic}).
+\end{itemize}
+
+\section{Buenas prácticas}
+\begin{itemize}
+\item No registrar en logs llaves, contraseñas ni payloads descifrados.
+\item Toda nueva operación sensible debe usar el patrón \emph{options → verify} y escribir un evento de auditoría.
+\item Nunca agregar un respaldo en texto plano a una lectura cifrada.
+\item Correr \texttt{registry:keys-trace} tras cada cambio de llaves.
+\item No reutilizar \texttt{API/.env.dev} fuera de Docker: sus valores son públicos.
+\end{itemize}
+
+% ===========================================================================
+\chapter{Guía de contribución}
+
+\section{Convenciones de código}
+\begin{itemize}
+\item PHP: estilo de Laravel Pint (\texttt{./vendor/bin/pint}); clases \texttt{final} cuando no se heredan; un
+controlador por acción en operaciones con reto.
+\item TypeScript: ESLint y \texttt{strict}; toda cadena visible usa \texttt{t("inglés", "español")}.
+\item Comentarios en inglés en el código; documentación de operación en español o inglés.
+\item Cada cambio de comportamiento lleva su prueba.
+\end{itemize}
+
+\section{Flujo de trabajo (git)}
+\begin{enumerate}
+\item Crear una rama desde \texttt{main}: \texttt{feature/<tema>}.
+\item Hacer \emph{commits} pequeños con mensajes del tipo \texttt{feat(registry): ...}, \texttt{fix(...)},
+\texttt{docs(...)}.
+\item Correr las pruebas de API y Web localmente.
+\item Abrir un \emph{pull request} hacia \texttt{staging}; requiere una aprobación y CI en verde; después se integra a
+\texttt{main}.
+\end{enumerate}
+
+\section{Cómo agregar funcionalidades}
+\begin{enumerate}
+\item \textbf{Nueva ruta:} controlador en \texttt{app/Http/Controllers}, lógica en un servicio, ruta en
+\texttt{routes/api.php} dentro del grupo con el middleware de rol correcto.
+\item \textbf{Nuevo dato sensible:} columna \texttt{*\_enc} en una migración y \emph{cast} \texttt{EncryptedPayload}.
+\item \textbf{Nueva pantalla:} página en \texttt{Web/src/pages}, ruta en \texttt{appRoutes.ts} con
+\texttt{allowedRoles}, textos con \texttt{t()}.
+\item \textbf{Nuevo evento de auditoría:} agregar el tipo a \texttt{AuditEventType}, registrarlo con los métodos
+\texttt{success()}, \texttt{failure()} o \texttt{denied()} de \texttt{AuditEventService} y documentarlo en
+\texttt{audit-events.md} (carpeta \texttt{API/docs/operations}).
+\end{enumerate}
+
+% ===========================================================================
+\chapter{Problemas conocidos}
+
+\section{Bugs actuales}
+Al ser la primera versión no hay errores conocidos abiertos; el trabajo pendiente está en \texttt{TODO.txt}.
+
+\section{Limitaciones (HostGator)}
+\begin{itemize}
+\item Hospedaje compartido sin acceso de administrador: no se pueden instalar paquetes del sistema ni servicios.
+\item Sin Node.js, npm ni Docker en el servidor: la interfaz se compila localmente.
+\item SSH enjaulado y sin procesos persistentes: no hay \emph{workers} de colas ni un servicio que custodie llaves; las
+tareas periódicas se programan con cron.
+\item MySQL 5.7 (sin funciones de ventana ni CTE recursivas de MySQL 8) y conjunto de caracteres por defecto
+\texttt{utf8mb3}.
+\item Zona horaria del servidor \texttt{America/New\_York} distinta de la de PHP (\texttt{America/Mexico\_City}).
+\item El proveedor no ha confirmado el cifrado de discos, instantáneas y respaldos.
+\item Recursos compartidos: Argon2id usa parámetros \emph{interactive} para no agotar memoria.
+\end{itemize}
+
+% ===========================================================================
+\chapter{FAQ técnica}
+
+\section{Problemas comunes al levantar el proyecto}
+\begin{description}[style=nextline]
+\item[El puerto 3306, 5173 u 8080 está ocupado.] Detén el servicio local (por ejemplo, otro MySQL) o cambia el puerto en \texttt{compose.yaml}.
+\item[Toda escritura responde 422 por departamento.] El usuario no tiene departamento:\\
+\texttt{php artisan users:departments <email> information\_technology}.
+\item[La llave física no funciona en el navegador.] WebAuthn requiere \texttt{localhost} o HTTPS con dominio; no funciona con una IP.
+\item[Las estadísticas responden 423.] El cifrado está activo y no hay llaves desbloqueadas; en local usa \texttt{registry:demo-setup}.
+\item[Las pruebas de la API fallan al conectar.] Falta la base \texttt{casamonarca\_api\_test} y \texttt{API/.env.testing}.
+\end{description}
+
+\section{Errores típicos de desarrollo}
+\begin{description}[style=nextline]
+\item[Un sobre deja de abrir tras mover datos.] La AAD incluye tabla, id y propósito: copiar un sobre a otro registro lo invalida a propósito.
+\item[Olvidar el departamento en una petición nueva.] Usa el cliente de \texttt{src/lib}, que agrega \texttt{X-Acting-Department}.
+\item[Textos sin traducir.] Toda cadena visible debe pasar por \texttt{t()}.
+\item[Pruebas que dependen de la hora.] Usa \texttt{Carbon::setTestNow()}; TOTP y vencimientos dependen del reloj.
+\end{description}
+
+% ===========================================================================
+\chapter*{Referencias}
+\addcontentsline{toc}{chapter}{Referencias}
+\small
+Laravel. (2026). \emph{Laravel 13.x documentation}. \url{https://laravel.com/docs}
+
+Denis, F. (2024). \emph{The Sodium cryptography library}. \url{https://doc.libsodium.org}
+
+Valsorda, F. (2019). \emph{age} y \emph{age-plugin-yubikey}. \url{https://github.com/FiloSottile/age},
+\url{https://github.com/str4d/age-plugin-yubikey}
+
+Docker. (2026). \emph{Docker Desktop}. \url{https://docs.docker.com/desktop/}
+
+Node.js. (2026). \emph{Descargas de Node.js}. \url{https://nodejs.org/es/download}
+
+Composer. (2026). \emph{Getting started}. \url{https://getcomposer.org/download/}
+
+MDN Web Docs. (2026). \emph{Web Authentication API}.
+\url{https://developer.mozilla.org/es/docs/Web/API/Web_Authentication_API}
+\end{document}

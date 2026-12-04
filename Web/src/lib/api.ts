@@ -8,6 +8,7 @@ export type ApiHealthResponse = {
 
 export type ApiFieldErrors = Record<string, string[]>
 
+/** Error thrown by apiFetch for any non-2xx response. `errors` holds Laravel's per-field validation messages. */
 export class ApiRequestError extends Error {
   readonly errors?: ApiFieldErrors
   readonly status: number
@@ -20,12 +21,17 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Joins the configured API base URL (VITE_API_BASE_URL) with a path such as '/registry/keys/status'. */
 export const buildApiUrl = (path: string) => {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
 
   return `${apiBaseUrl}${normalizedPath}`
 }
 
+/**
+ * Base for every API call: sends the session cookie, asks for JSON and throws ApiRequestError with the
+ * server's message (or a translated generic one) when the request fails. Writes must also add X-CSRF-TOKEN.
+ */
 export async function apiFetch<T>(
   path: string,
   init: RequestInit = {},
