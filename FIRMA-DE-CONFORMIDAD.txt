@@ -1,0 +1,20 @@
+===============================================================================
+ FIRMA DE CONFORMIDAD DE ENTREGA
+ Sistema de registro y estadísticas de usuarios en Casa Monarca
+===============================================================================
+
+Los integrantes del Equipo 1, Grupo 601, manifestamos nuestra conformidad con la
+entrega final del reto, realizado con el socio formador Casa Monarca. Ayuda
+Humanitaria al Migrante, A.B.P. El contenido de este repositorio (rama main)
+corresponde al trabajo entregado.
+
+Firman de conformidad:
+
+    Azul Paniagua                  Matrícula A01424351
+    Santiago Rodríguez Ramírez     Matrícula A01198752
+
+Instituto Tecnológico y de Estudios Superiores de Monterrey
+Escuela de Ingeniería y Ciencias
+Ingeniería en Ciencias de Datos y Matemáticas
+
+Monterrey, Nuevo León, 4 de diciembre de 2026

@@ -140,8 +140,8 @@ CasaMonarca/
 |   |-- src/pages/          Pantallas
 |   `-- src/config/appRoutes.ts   Rutas y roles
 |-- docs/manuales/          Manuales de usuario por rol
-|-- entregables/            Reportes técnico y ejecutivo, manual de
-|                           desarrollo y SDK (LaTeX y PDF)
+|-- entregables/            Reportes, manual de desarrollo, SDK y
+|                           entrega-final/ (Gantt, bitácora, firma)
 |-- scripts/                dev-init.sh y despliegue a staging
 |-- compose.yaml            Entorno Docker de desarrollo
 |-- .github/workflows/      Integración continua
@@ -149,6 +149,7 @@ CasaMonarca/
 |-- CHANGELOG.txt           Historial de versiones
 |-- TODO.txt                Pendientes
 |-- AUTHORS.txt             Desarrolladores y contacto
+|-- FIRMA-DE-CONFORMIDAD.txt  Firma de conformidad de entrega del equipo
 `-- LICENSE                 GNU GPL v3
 
 

@@ -1,0 +1,326 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Bitácora del reto}
+\input{../comun/datos}
+\input{../comun/estilo}
+% Las sesiones se leen de corrido: los capítulos (fases) no empiezan en hoja nueva
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]{\Large\bfseries\color{azulTec}}{Fase \thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{14pt}{6pt}
+\newcommand{\sesion}[1]{\section*{#1}\addcontentsline{toc}{section}{#1}}
+\newcommand{\resp}[1]{\textbf{Responsable:} #1\par}
+\newcommand{\resps}[1]{\textbf{Responsables:} #1\par}
+
+\begin{document}
+\input{../comun/portada}
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\pagenumbering{arabic}
+
+\chapter*{Datos generales}
+\addcontentsline{toc}{chapter}{Datos generales}
+
+\begin{tabularx}{\linewidth}{>{\bfseries}p{40mm} X}
+Reto & Sistema de gestión de Casa Monarca, Ayuda Humanitaria al Migrante, A.B.P.\\
+Equipo & \Equipo, \Grupo: \IntegranteA\ (\MatriculaA) y \IntegranteB\ (\MatriculaB)\\
+Periodo & Del 4 de septiembre al 29 de noviembre de 2026\\
+Repositorio & \url{\Repo} (rama \texttt{main})\\
+Atribución & Cada sesión indica quién realizó el trabajo. La atribución se tomó del historial de commits de GitHub;
+las actividades que no aparecen en el historial se registran como trabajo conjunto.\\
+\end{tabularx}
+
+\section*{Objetivo}
+Proteger la información de las personas migrantes que registra el albergue, tanto almacenada como en el intercambio
+entre perfiles, de forma que el robo de la base de datos o de un respaldo no permita leer los registros. El trabajo
+partió del sistema existente (Laravel, React y MySQL) y se centró en el cifrado de los registros, la custodia de las
+llaves, la trazabilidad y un módulo de estadísticas que funcione sobre los datos protegidos.
+
+\section*{Resumen de resultados}
+Al cierre, la rama \texttt{main} del repositorio integra el trabajo de ambos integrantes y pasa las pruebas
+automáticas (282 del API y 67 del cliente web) y la integración continua de GitHub. Los registros del formulario de
+ingreso se cifran con un esquema híbrido: AES-256-GCM con una llave por registro, envuelta con llaves públicas X25519
+por dominio (candidatos y procesados). Cada perfil recibe solo las llaves que su función requiere, los accesos
+temporales de operadores van firmados con Ed25519 y todas las operaciones con llaves quedan en la bitácora de
+auditoría. El cifrado está listo pero aún no se activa en producción, porque falta generar las llaves de dominio
+definitivas; los archivos adjuntos todavía se guardan sin cifrar.
+
+% ===========================================================================
+\chapter{Diagnóstico del sistema existente}
+
+\sesion{4 de septiembre de 2026}
+Sesión inicial para definir las expectativas, el plan del semestre, la forma de trabajo y el esquema de evaluación del
+reto.
+
+\sesion{10 de septiembre de 2026}
+\resp{Azul}
+Se elaboró una primera propuesta de autenticación basada en certificados:
+\begin{itemize}
+\item Casa Monarca actuaría como su propia autoridad certificadora y emitiría certificados X.509 con el rol en el
+campo CN, con el formato \texttt{rol.nombre\_usuario}.
+\item Autenticación mutua TLS (mTLS): el navegador presenta un certificado válido antes de mostrar el formulario de
+inicio de sesión.
+\item Acceso en dos capas: verificación de un certificado válido y no revocado, y después verificación de la
+contraseña con hash bcrypt.
+\item Revocación mediante una tabla de certificados revocados en MySQL, consultada en cada petición.
+\item Entrega de certificados en un archivo \texttt{.p12} con una contraseña temporal de un solo uso.
+\end{itemize}
+Cada autenticación, exitosa o fallida, se registraría en una bitácora de auditoría con la dirección IP del
+dispositivo.
+
+\sesion{11 de septiembre de 2026}
+Se clonó el repositorio y se levantó el servidor. Se detectó que faltaban el manual de usuario, el reporte técnico,
+el reporte ejecutivo y el manual del desarrollador. Quedaron como acciones documentar los problemas del proceso de
+instalación, revisar la YubiKey, confirmar con el profesor Raúl que el repositorio era el correcto y revisar el video
+del proyecto para anotar preguntas.
+
+\sesion{21 y 22 de septiembre de 2026}
+Se identificó la arquitectura del sistema: React 19, Vite y TypeScript en el cliente; Laravel, PHP 8.3 y MySQL en el
+servidor; WebAuthn, TOTP y un disco privado para los archivos como mecanismos de seguridad.
+
+Fortalezas encontradas en el repositorio:
+\begin{itemize}
+\item Autenticación implementada y permisos de alta, consulta, modificación y baja para el administrador.
+\item Trazabilidad mediante una bitácora de auditoría.
+\item Estructura de carpetas organizada y nombres consistentes.
+\end{itemize}
+Áreas de mejora:
+\begin{itemize}
+\item Documentación más detallada y actualizada, sin documentos ajenos al proyecto.
+\item Un README que permita reproducir la instalación, con casos de solución de problemas.
+\item Detallar el proceso de despliegue.
+\end{itemize}
+El principal problema de instalación fue la dependencia de PHP en el equipo local. La documentación de permisos se
+encuentra en \texttt{API/docs/authorization/document-permissions}.
+
+\sesion{24 y 25 de septiembre de 2026}
+Se revisó la funcionalidad existente. El sistema cumple con los derechos ARCO, tiene un flujo de revisión y
+aprobación de registros, asocia cada registro a un expediente y cuenta con un gestor de identidades que da de alta,
+modifica y da de baja usuarios según su nivel jerárquico. La trazabilidad solo es visible para el administrador y la
+interfaz resultó poco intuitiva. Se anotó revisar si existe un estatus de la persona dentro del albergue.
+
+Se definió la revisión del cifrado de la base de datos con dos escenarios. Si existía cifrado, había que revisar la
+administración de las llaves, cómo se protegen, su trazabilidad (alta, revocación, baja y uso) y la relación entre
+perfiles y datos. Si no existía, había que notificarlo, investigar estándares e implementar el cifrado y un gestor de
+estadísticas.
+
+Se planteó una primera matriz de permisos por perfil: administrador con certificado y todos los permisos;
+coordinador con certificado, sin baja; operativo sin certificado, con alta y consulta; voluntario sin certificado,
+solo con alta. Quedó abierta la pregunta de cómo cifrar para voluntarios y operativos.
+
+% ===========================================================================
+\chapter{Investigación de estándares de cifrado}
+
+\sesion{28 y 29 de septiembre de 2026}
+Se confirmó que los respaldos de la base de datos ya se cifraban con \texttt{age}, pero que los registros de migrantes
+y los archivos privados no tenían cifrado a nivel de aplicación. El cifrado de disco, instantáneas y respaldos de
+HostGator no estaba confirmado. Se aclaró que SHA-256 se usa para generar huellas de integridad y no es un mecanismo
+de cifrado.
+
+Se propuso separar los registros en dos tablas, una para candidatos y otra para personas ya procesadas, en lugar de
+distinguirlas solo por estatus. Quedaron por investigar la herramienta \texttt{age}, la aplicación de GCM frente a
+otros modos (CBC, CFB, OFB), el manejo de estados con hash y la ubicación de las llaves.
+
+\sesion{1 de octubre de 2026}
+\texttt{age} es una herramienta de cifrado de archivos de código abierto, diseñada por Filippo Valsorda, con
+especificación pública. Cifra con ChaCha20-Poly1305 (cifrado autenticado) y usa llaves públicas X25519, por lo que
+cualquiera puede cifrar con la llave pública y solo el poseedor de la privada descifra. Es adecuada para respaldos y
+volcados, no para cifrar campos de una base de datos en uso.
+
+Se propuso AES-256-GCM como estándar para los registros:
+\begin{itemize}
+\item AES está definido en FIPS 197 y el modo GCM en NIST SP 800-38D.
+\item Es cifrado autenticado (AEAD): una etiqueta de 128 bits detecta cualquier alteración.
+\item Usa una llave de 256 bits y un nonce de 96 bits único por cifrado; repetir un nonce con la misma llave rompe la
+seguridad.
+\item Los datos asociados (AAD), por ejemplo tabla, identificador y versión, impiden copiar un texto cifrado a otro
+registro.
+\end{itemize}
+
+\sesion{2 y 5 de octubre de 2026}
+Se analizó cómo consultar datos cifrados. No existe un estándar único; en la práctica se combinan técnicas según el
+tipo de consulta:
+\begin{itemize}
+\item Cifrado por campo con AES-256-GCM y un índice ciego (HMAC-SHA256) para búsquedas por igualdad, el enfoque que
+recomienda OWASP.
+\item Columnas no sensibles en claro o generalizadas (estatus, fechas, país, año de nacimiento) para filtrar, ordenar
+y agrupar.
+\item Filtrado en la aplicación para búsquedas parciales, viable por el volumen reducido del albergue.
+\item Cifrado en reposo de InnoDB, que protege contra el robo de disco pero no contra quien tenga acceso SQL, y que
+probablemente no está disponible en el hospedaje compartido.
+\end{itemize}
+Se descartaron \texttt{AES\_ENCRYPT()} de MySQL, que por defecto usa AES-128-ECB sin autenticación, y el cifrado
+determinista o que preserva el orden, porque revela patrones. La recomendación fue combinar las tres primeras
+técnicas.
+
+Se identificaron tres usos de la YubiKey: autenticación fuerte con FIDO2/WebAuthn para administradores y
+coordinadores, protección de los respaldos con \texttt{age-plugin-yubikey} y protección de la llave maestra de
+recuperación mediante su llave pública PIV.
+
+\sesion{6 y 9 de octubre de 2026}
+Se acordó una nueva prueba de concepto en la que un perfil sin acceso no pueda ver el texto descifrado. Se anotó
+investigar las funciones de derivación de llaves, cómo almacenar en la YubiKey las llaves de respaldo y de los dos
+formularios, y la trazabilidad de consultas. Se estableció que operadores y voluntarios no deben tener acceso a los
+respaldos, pero sí poder modificar la base de datos.
+
+Con la organización se definieron las estadísticas requeridas, todas filtrables por fecha: ingresos por mes,
+nacionalidad, nivel educativo, género, alfabetización, días entre la entrada a México y la llegada a Monterrey,
+destino final y estado civil.
+
+% ===========================================================================
+\chapter{Pruebas de concepto}
+
+\sesion{13 de octubre de 2026}
+\resps{Azul (prueba de concepto por nivel) y Santiago (cifrado de sobre y atribución por departamento)}
+Se construyó una prueba de concepto para cada nivel (administrador, coordinador, operador y voluntario) que muestra
+la tabla de candidatos, la de migrantes registrados y el respaldo según el rol, junto con la verificación de firmas y
+hashes. Se integró al repositorio una demostración con dos tablas, una para registros y otra para personas aceptadas.
+
+En paralelo se implementó el cifrado de sobre de los registros (fase 2 del plan de cifrado) y el registro del
+departamento desde el que actúa cada usuario en cada cambio. Quedaron preguntas para la organización: quién asigna el
+área a cada usuario, quién maneja Contraloría y si Salud pertenece a Psicosocial o a Humanitaria.
+
+\sesion{16 de octubre de 2026}
+\resps{Azul (servidor, base de datos y datos sintéticos de la prueba de concepto) y Santiago (YubiKey y tablero de
+estadísticas)}
+Azul levantó la aplicación y la conexión a MySQL para generar datos sintéticos y avanzar la prueba de concepto.
+Santiago configuró la YubiKey e implementó el tablero de estadísticas. Quedó por confirmar si solo las áreas
+Humanitaria, Legal y Psicosocial deben leer datos y qué clasificaciones usa el área Legal.
+
+\sesion{19 y 20 de octubre de 2026}
+\resps{Azul (prueba de concepto de llaves por dominio) y Santiago (estadísticas, datos sintéticos y YubiKey)}
+La prueba de concepto de cifrado quedó así:
+\begin{itemize}
+\item Una llave maestra de 32 bytes fuera del repositorio, de la que se derivan con HKDF llaves distintas por dominio
+(candidatos, identidad de procesados, Humanitaria, Psicosocial y Legal), de modo que comprometer una no expone las
+demás.
+\item Cada campo se cifra con AES-256-GCM, nonce aleatorio y AAD con tabla, identificador y campo.
+\item Al leer se revisa primero el permiso del rol; sin permiso no se usa la llave, y si el dato fue alterado se marca
+la etiqueta como inválida.
+\item Los datos para filtrar van en claro y los identificadores se indexan con HMAC.
+\end{itemize}
+Se usaron dos tablas (candidatos y migrantes procesados) con un campo por área, cada uno con su propia llave, y datos
+100\,\% sintéticos en una base separada. Se definieron seis áreas (Humanitaria, Psicosocial, Legal, Comunicación,
+Almacén y TI) y cuatro niveles (voluntario, operador, coordinador y administrador); el acceso depende de la
+combinación de área y nivel. La demostración mostró que MySQL guarda los mismos bytes cifrados para todos y que solo
+cambia lo que la aplicación descifra según el rol.
+
+Limitaciones registradas: los roles estaban simulados, los permisos por área eran un supuesto por validar, la llave
+maestra estaba en el archivo de entorno solo para la prueba y el cifrado de disco dependía de HostGator.
+
+En el sistema principal se agregó el módulo de estadísticas, disponible solo para administración y coordinación.
+Cuenta los registros aprobados, usa la fecha de atención como fecha de llegada a Monterrey y presenta gráficas
+accesibles con su tabla equivalente. Para probarlo se generaron 600 registros sintéticos con el comando
+\texttt{registry:synthetic}, que no se ejecuta en producción. También se documentó el registro de llaves de
+seguridad: administración y coordinación requieren TOTP y una llave física, operadores y voluntarios solo TOTP.
+
+Quedaron como pendientes la bitácora de cambios ARCO y de estadísticas, documentar el flujo de información entre
+áreas y definir el manejo de llaves para operadores y voluntarios.
+
+\sesion{23 de octubre de 2026}
+\resp{Santiago (endurecimiento de seguridad)}
+Se propuso guardar la llave privada en la YubiKey y usar la llave pública para cifrar las llaves AES-GCM de las
+tablas de candidatos y procesados. El voluntario no recibiría llave y el operador recibiría acceso temporal a través de
+un coordinador. Se endureció el inicio de sesión, las cabeceras de respuesta y la configuración de ejecución, y se
+actualizaron dependencias con avisos de seguridad.
+
+\sesion{28 de octubre de 2026}
+Sin avance por una falla de equipo.
+
+% ===========================================================================
+\chapter{Implementación del esquema de llaves}
+
+\sesion{3 y 6 de noviembre de 2026}
+Se acordó preparar propuestas para generar y custodiar las llaves, una prueba de concepto y un diagrama para la
+tercera sesión con la organización. Se definieron una llave simétrica por registro, llaves de sesión para operadores y
+un diccionario que explique cada llave del sistema.
+
+\sesion{10 y 11 de noviembre de 2026}
+\resps{Azul (llaves por usuario, accesos temporales y ARCO) y Santiago (servicios solicitados por área en
+estadísticas)}
+\begin{itemize}
+\item Verificación de accesos: el operador abre una llave de sesión con huella y solicita acceso a un registro o a una
+solicitud ARCO; un coordinador confirma la huella y concede un acceso firmado y con vencimiento, que se verifica en
+cada petición y puede negarse o revocarse.
+\item Las llaves privadas de dominio se guardan cifradas con \texttt{age} para la YubiKey del administrador, que las
+abre para entregarlas, rotarlas o recuperarlas. La rotación se hace con \texttt{registry:keys-rewrap} sin volver a
+cifrar el contenido.
+\item El tablero pide desbloquear las llaves cuando faltan, muestra los dominios desbloqueados y el tiempo restante, y
+oculta los datos al bloquear.
+\item Las solicitudes ARCO usan la llave de procesados.
+\item Se agregaron eventos de auditoría para desbloquear, bloquear, solicitar, conceder, negar, revocar y usar un
+acceso.
+\end{itemize}
+La documentación quedó en \texttt{API/docs/operations/registry-user-keys.md}. Pendientes: probar el esquema con los
+perfiles reales uniendo cliente y servidor, confirmar que la trazabilidad conserve quién hizo cada cambio y definir el
+tiempo de vigencia de las llaves desbloqueadas (30 minutos en ese momento).
+
+\sesion{13 de noviembre de 2026}
+\resp{Santiago}
+Las llaves por usuario se adoptaron como el único esquema de llaves del registro. Se solicitaron un filtro por rango
+de edad, un botón para registrar la salida de una persona del albergue y un total de personas en el albergue, y
+revisar los formatos de las evidencias.
+
+\sesion{17 de noviembre de 2026}
+\resps{Santiago (egresos, filtros y bitácora de llaves); unión de cliente y servidor como trabajo conjunto}
+Se implementó el filtro de edad como rango seleccionable y el registro de egresos con fecha y motivo obligatorio,
+disponible para administración y coordinación. El filtro de ingreso y egreso se agregó a los registros actuales y a
+las estadísticas. La bitácora conserva ahora todas las llaves públicas registradas y registra cada cambio de llaves.
+
+Se avanzó en la unificación de cliente y servidor: los registros se guardan en la base MySQL local y se probó el flujo
+completo, desde el registro por un voluntario hasta la solicitud de acceso de un operador.
+
+\sesion{20 de noviembre de 2026}
+Se solicitó descargar las estadísticas en CSV y confirmar la trazabilidad de las llaves: su generación, si se realizó
+el intercambio Diffie-Hellman, cómo interactúa el cifrado con el servidor y que las llaves no estén en texto plano ni
+en riesgo de fuga.
+
+% ===========================================================================
+\chapter{Cierre e integración}
+
+\sesion{24 de noviembre de 2026}
+\resps{Santiago (CSV y trazabilidad verificable) y Azul (registro de voluntarios sin llaves)}
+Se agregó la descarga de estadísticas en CSV, que respeta los filtros, protege contra inyección de fórmulas y
+registra cada descarga en la bitácora. Para la trazabilidad se creó el comando \texttt{registry:keys-trace}, que
+compara las llaves públicas con la bitácora, valida las huellas, comprueba que cada caja sellada provenga de su
+propio intercambio Diffie-Hellman X25519 y verifica las firmas Ed25519 de los accesos.
+
+Azul ajustó el registro para que el voluntario capture sin necesitar llaves y para que el contenido oculto se devuelva
+vacío a quien no puede leerlo. Quedaron pendientes los cambios solicitados por el coordinador, el borrado de la
+información con ARCO, la anonimización, el manejo de la subida de documentos, la presentación y el README.
+
+\sesion{25 y 26 de noviembre de 2026}
+\resp{Santiago (formato del CSV)}
+Se confirmó que el contenido del formulario se cifra con una llave por registro y que los archivos adjuntos se guardan
+en disco sin cifrar, protegidos por control de acceso y passkey para su descarga; son la siguiente pieza por cifrar.
+
+Para mejorar la legibilidad, el CSV se reorganizó en bloques de columnas lado a lado: la primera fila nombra cada
+bloque (filtros, resumen, por mes y cada variable), la segunda contiene sus encabezados y los datos continúan debajo.
+Ingresos y egresos comparten el bloque mensual para compararlos en la misma fila.
+
+Quedaron por confirmar el proceso de respaldo, la ubicación de los archivos subidos, posibles errores en las
+cancelaciones ARCO y la creación de usuarios para la presentación final.
+
+\sesion{27 de noviembre de 2026}
+\resps{Azul (correcciones y anonimización ARCO); análisis de respaldos como trabajo conjunto}
+Las correcciones de registros quedaron restringidas a coordinación y administración, y pasan directamente a
+aprobación. La cancelación ARCO ahora anonimiza el registro en lugar de borrarlo: conserva solo datos estadísticos
+generalizados y elimina nombre, teléfono, documentos y archivos.
+
+Se documentó el respaldo de la base de datos. El script \texttt{scripts/backup-database-encrypted.sh} hace el volcado
+con \texttt{mysqldump}, lo comprime y lo cifra con \texttt{age}; el archivo resultante solo se abre con la identidad
+privada, que en el diseño final sería la de la YubiKey del administrador. Hay dos capas de protección: los registros
+ya están cifrados dentro de la base y el respaldo completo se cifra otra vez. El script no se programa solo, no
+respalda las llaves de dominio ni los archivos adjuntos y guarda el respaldo en el mismo servidor, por lo que se
+recomienda una copia externa.
+
+\sesion{29 de noviembre de 2026}
+\resp{Santiago (integración)}
+Se unificaron las versiones de ambos integrantes en la rama \texttt{main}. La única colisión estuvo en la página de
+registros actuales y se resolvió reuniendo en una sola barra las acciones de solicitar corrección y registrar egreso,
+ambas para coordinación y administración.
+
+Al integrar se detectó que la anonimización ARCO conservaba el motivo de egreso, un texto libre que puede describir a
+la persona. Se corrigió para que lo elimine y conserve solo el mes de la fecha de egreso, igual que con la fecha de
+atención, y se agregó una prueba. Se actualizaron las pruebas que esperaban el comportamiento anterior. La versión
+final pasó las 282 pruebas del API, las 67 del cliente web y la integración continua de GitHub.
+\end{document}

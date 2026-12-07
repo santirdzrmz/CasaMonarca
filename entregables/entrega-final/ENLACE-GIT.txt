@@ -1,0 +1,17 @@
+Sistema de registro y estadísticas de usuarios en Casa Monarca
+Equipo 1, Grupo 601 - Azul Paniagua (A01424351) y Santiago Rodríguez Ramírez (A01198752)
+
+Repositorio (rama main):
+https://github.com/santirdzrmz/CasaMonarca
+
+Evidencias:
+https://github.com/santirdzrmz/CasaMonarca/tree/main/entregables
+
+Integración continua (pruebas automáticas):
+https://github.com/santirdzrmz/CasaMonarca/actions/workflows/ci.yaml
+
+Contenido de esta carpeta:
+  01-Cronograma-Gantt.pdf          Cronograma de Gantt concluido
+  02-Enlace-Git-y-evidencias.pdf   Enlace al repositorio y a cada evidencia
+  03-Firma-de-conformidad.pdf      Firma de conformidad (también en FIRMA-DE-CONFORMIDAD.txt)
+  04-Bitacora-completa.pdf         Bitácoras de todas las sesiones, con portada

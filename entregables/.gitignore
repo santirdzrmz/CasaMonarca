@@ -14,3 +14,4 @@
 # Copias intermedias; los PDF finales están en pdf/
 /*/*.pdf
 !/pdf/*.pdf
+!/entrega-final/*.pdf

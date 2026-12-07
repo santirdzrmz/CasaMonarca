@@ -1,0 +1,77 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Enlace Git y evidencias}
+\input{../comun/datos}
+\input{../comun/estilo}
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]{\Large\bfseries\color{azulTec}}{\thechapter.}{0.6em}{}
+\titlespacing*{\chapter}{0pt}{12pt}{6pt}
+\newcommand{\Tree}{\Repo/tree/main}
+\newcommand{\ev}[2]{\href{\RepoBlob/#1}{\texttt{#2}}}
+\newcommand{\evd}[2]{\href{\Tree/#1}{\texttt{#2}}}
+
+\begin{document}
+\input{../comun/portada}
+\setcounter{page}{2}
+
+\chapter{Enlace al repositorio}
+
+\begin{tabularx}{\linewidth}{>{\bfseries}p{38mm} X}
+Repositorio & \url{\Repo}\\
+Rama de entrega & \texttt{main}\\
+Clonar & \texttt{git clone \Repo.git}\\
+Integración continua & \url{\Repo/actions/workflows/ci.yaml}\\
+Licencia & GNU GPL v3 (\ev{LICENSE}{LICENSE}), la licencia original del proyecto\\
+\end{tabularx}
+
+\chapter{Evidencias solicitadas}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{50mm} >{\raggedright\arraybackslash}p{106mm}}
+\caption{Entregables y su ubicación en el repositorio \propia.}\\
+\toprule
+\textbf{Entregable} & \textbf{Evidencia (enlace)}\\\midrule\endfirsthead
+\toprule\textbf{Entregable} & \textbf{Evidencia (enlace)}\\\midrule\endhead
+Reporte técnico & \ev{entregables/pdf/01-Reporte-tecnico.pdf}{entregables/pdf/01-Reporte-tecnico.pdf}\\
+Reporte ejecutivo & \ev{entregables/pdf/02-Reporte-ejecutivo.pdf}{entregables/pdf/02-Reporte-ejecutivo.pdf}\\
+Manual de desarrollo & \ev{entregables/pdf/03-Manual-de-desarrollo.pdf}{entregables/pdf/03-Manual-de-desarrollo.pdf}\\
+SDK (interfaces y ejemplos de uso) & \ev{entregables/pdf/04-Documentacion-SDK.pdf}{entregables/pdf/04-Documentacion-SDK.pdf}\\
+Manuales de usuario por rol & \evd{docs/manuales}{docs/manuales/} y \ev{entregables/pdf/05-Manuales-de-usuario.pdf}{05-Manuales-de-usuario.pdf}\\
+Fuentes LaTeX de los documentos & \evd{entregables}{entregables/} (\texttt{compilar.ps1} los regenera)\\
+Código fuente (API) & \evd{API}{API/}: Laravel 13, PHP 8.3\\
+Código fuente (cliente web) & \evd{Web}{Web/}: React 19, TypeScript\\
+Licencia & \ev{LICENSE}{LICENSE} (GPL v3, sin cambios)\\
+Desarrolladores y contacto & \ev{AUTHORS.txt}{AUTHORS.txt}\\
+README en texto & \ev{README.txt}{README.txt}\\
+Pendientes & \ev{TODO.txt}{TODO.txt}\\
+Historial de versiones & \ev{CHANGELOG.txt}{CHANGELOG.txt}\\
+Firma de conformidad & \ev{FIRMA-DE-CONFORMIDAD.txt}{FIRMA-DE-CONFORMIDAD.txt}\\
+Cronograma de Gantt & \ev{entregables/entrega-final/01-Cronograma-Gantt.pdf}{entregables/entrega-final/01-Cronograma-Gantt.pdf}\\
+Bitácora completa & \ev{entregables/entrega-final/04-Bitacora-completa.pdf}{entregables/entrega-final/04-Bitacora-completa.pdf}\\
+\bottomrule
+\end{longtable}
+
+\chapter{Evidencias técnicas}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{50mm} >{\raggedright\arraybackslash}p{106mm}}
+\caption{Evidencias del trabajo técnico \propia.}\\
+\toprule
+\textbf{Evidencia} & \textbf{Enlace}\\\midrule\endfirsthead
+\toprule\textbf{Evidencia} & \textbf{Enlace}\\\midrule\endhead
+Cifrado de sobre (AES-256-GCM) & \ev{API/app/Services/Security/Encryption/EnvelopeCipher.php}{EnvelopeCipher.php}\\
+Envoltura con llaves públicas X25519 & \ev{API/app/Services/Security/Encryption/PublicKeyKekProvider.php}{PublicKeyKekProvider.php}\\
+Archivo de llave personal (Argon2id) & \ev{API/app/Services/Security/Encryption/KeyFile.php}{KeyFile.php}\\
+Accesos temporales firmados (Ed25519) & \ev{API/app/Services/Security/Encryption/AccessGrantCrypto.php}{AccessGrantCrypto.php}\\
+Trazabilidad de llaves & \ev{API/app/Console/Commands/RegistryKeysTrace.php}{RegistryKeysTrace.php} (\texttt{registry:keys-trace})\\
+Estadísticas y CSV & \ev{API/app/Services/Registry/MigrantRegistryStatisticsService.php}{MigrantRegistryStatisticsService.php}\\
+Diseño de llaves por usuario & \ev{API/docs/operations/registry-user-keys.md}{API/docs/operations/registry-user-keys.md}\\
+Pruebas del API (PHPUnit) & \evd{API/tests}{API/tests/}: 282 pruebas\\
+Pruebas del cliente (Vitest) & \evd{Web/src}{Web/src/**/*.test.ts}: 67 pruebas\\
+Flujo de integración continua & \ev{.github/workflows/ci.yaml}{.github/workflows/ci.yaml}\\
+Ejecuciones de CI & \url{\Repo/actions}\\
+Historial de commits & \url{\Repo/commits/main}\\
+\bottomrule
+\end{longtable}
+
+\nota{Las pruebas del API y del cliente corren en GitHub Actions en cada \emph{push} a \texttt{main} (validación de
+Composer, PHPUnit con MySQL 5.7.44, ESLint, verificación de tipos, Vitest y compilación). Todos los datos de prueba
+son sintéticos.}
+\end{document}

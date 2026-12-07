@@ -1,0 +1,41 @@
+\documentclass[10pt,letterpaper]{report}
+\newcommand{\TipoDocumento}{Firma de conformidad de entrega}
+\input{../comun/datos}
+\input{../comun/estilo}
+\titleclass{\chapter}{straight}
+\titleformat{\chapter}[hang]{\Large\bfseries\color{azulTec}}{}{0pt}{}
+\titlespacing*{\chapter}{0pt}{12pt}{8pt}
+
+\begin{document}
+\input{../comun/portada}
+\setcounter{page}{2}
+
+\chapter*{Firma de conformidad de entrega}
+
+Los integrantes del \Equipo\ del \Grupo\ manifestamos nuestra conformidad con la entrega final del reto
+\emph{\Proyecto}, realizado con el socio formador \SocioFormador, y declaramos que el contenido del repositorio
+\url{\Repo} (rama \texttt{main}) corresponde al trabajo entregado:
+
+\begin{itemize}
+\item Reporte técnico, reporte ejecutivo, manual de desarrollo, documentación del SDK y manuales de usuario.
+\item Código fuente comentado del API y del cliente web, con sus pruebas automáticas.
+\item README, TODO, CHANGELOG, autores y contacto, bajo la licencia original GNU GPL v3.
+\item Cronograma de Gantt concluido y bitácora completa del reto.
+\end{itemize}
+
+La firma de conformidad consiste en el nombre completo de cada integrante, registrado también en el archivo
+\texttt{FIRMA-DE-CONFORMIDAD.txt} de la raíz del repositorio.
+
+\vspace{12mm}
+\begin{center}
+\begin{tabular}{p{66mm} p{10mm} p{66mm}}
+\centering\rule{60mm}{0.4pt} & & \centering\rule{60mm}{0.4pt}\tabularnewline
+\centering\textbf{\IntegranteA} & & \centering\textbf{\IntegranteB}\tabularnewline
+\centering Matrícula \MatriculaA & & \centering Matrícula \MatriculaB\tabularnewline
+\centering\small\CorreoA & & \centering\small\CorreoB\tabularnewline
+\end{tabular}
+\end{center}
+
+\vspace{10mm}
+\LugarFecha.
+\end{document}
